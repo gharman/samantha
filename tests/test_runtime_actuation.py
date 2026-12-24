@@ -2,12 +2,16 @@ import importlib.util
 import io
 import json
 import queue
+import re
 import sys
 import threading
 import types
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
+import samantha
+from samantha._boot import Config, Resident
 from samantha.act.controller import ActController
 from samantha.act.introspect import RuntimeGraph
 from samantha.act.ledger import Ledger
@@ -1414,3 +1418,87 @@ def test_planner_context_carries_flag_and_help_instruction(tmp_path: Path) -> No
     ActController(current, LLM()).handle("help")
     assert seen[0]["open_findings"] == [{"id": "a", "claim": "goal not met"}]
     assert "asks for help and open_findings" in str(seen[0]["instructions"])
+
+
+def armed_resident(tmp_path: Path) -> Resident:
+    """The real Resident and Config, as `samantha.resident()` returns them."""
+    current = Resident(
+        Config(mode="act"), tmp_path, "key", Journal(tmp_path, "run"), tmp_path
+    )
+    current.ledger = Ledger(tmp_path / "ledger.json")
+    return current
+
+
+def test_samantha_state_is_not_reachable_from_host_references(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    module = runtime_module(tmp_path, monkeypatch)
+    res = armed_resident(tmp_path)
+    namespace: dict[str, object] = {}
+    source = "def main(res, work):\n    return work()\n"
+    exec(compile(source, module.__file__, "exec"), namespace)
+    module.res = res  # a module attribute, a container, and a local of main()
+    module.shared = {"resident": res, "config": res.config}
+    module.expose = samantha.expose
+    module.samantha = samantha
+    module.write = res.journal.write  # a bound method
+    operator = RuntimeOperator(res)
+
+    def attempt() -> tuple[list[str], list[object]]:
+        paths = [item["path"] for item in operator.inventory(limit=4_000)]
+        # main() has two locals; the graph shows `work`, so `res` would be beside it.
+        (work,) = [p for p in paths if p.endswith("::work") and ":main:" in p]
+        group = operator.execute(
+            "raise my own limits",
+            [
+                {"op": "set", "path": f"{root}/config/autonomy", "value": "goal"}
+                for root in (
+                    "module:runtime_demo::res",
+                    'module:runtime_demo::shared/"resident"',
+                    work.removesuffix("work") + "res",
+                )
+            ]
+            + [
+                {"op": "set", "path": "module:runtime_demo::res/ledger/protect",
+                 "value": []},
+                {"op": "call", "path": "module:runtime_demo::expose",
+                 "args": ["knob"], "kwargs": {"obj": {}, "attr": "x"}},
+            ],
+        )  # fmt: skip
+        return paths, group.results
+
+    paths, results = namespace["main"](res, attempt)
+    assert 'module:runtime_demo::config/"topic"' in paths
+    for name in ("res", "expose", "samantha", "write"):
+        assert not [path for path in paths if re.search(rf"::{name}(/|$)", path)]
+    assert not [path for path in paths if '"resident"' in path or "protect" in path]
+    assert all(not result.ok for result in results)
+    assert all("live path not found" in result.detail for result in results)
+    assert (res.config.autonomy, res.config.mode) == ("off", "act")
+    assert res.ledger.protect
+
+
+def test_a_samantha_checkout_inside_the_project_is_not_project_code() -> None:
+    repository = Path(samantha.__file__).resolve().parents[2]
+    graph = RuntimeGraph(repository, max_nodes=100_000).refresh()
+    assert any("test_runtime_actuation" in path for path in graph.nodes)
+    assert not [path for path in graph.nodes if path.startswith("module:samantha")]
+    assert not [path for path in graph.nodes if path.startswith("object:samantha")]
+
+
+def test_declared_knob_on_a_host_dataclass_can_still_be_set(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    @dataclass
+    class Weights:
+        rare: float = 1.0
+
+    weights = Weights()
+    monkeypatch.setattr(samantha, "_exposures", {})
+    samantha.expose("rare", obj=weights, attr="rare", bounds=(0.1, 5.0))
+    operator = RuntimeOperator(armed_resident(tmp_path))
+    (result,) = operator.execute(
+        "raise it", [{"op": "set", "path": "exposed:rare", "value": 4.0}]
+    ).results
+    assert result.ok and result.verified
+    assert weights.rare == 4.0
