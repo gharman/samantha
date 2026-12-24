@@ -8,6 +8,8 @@ https://github.com/user-attachments/assets/73e1d723-f010-4db4-83a6-97fa0350d9fe
 
 ![The aliens demo: Samantha's panel under the game](docs/img/aliens.png)
 
+There is also a version of Samantha [for Rust programs](rust/README.md).
+
 ## Install
 
 You need Python 3.12, 3.13, or 3.14 on macOS or Linux, and an OpenAI API key.
