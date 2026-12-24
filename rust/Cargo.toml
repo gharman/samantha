@@ -1,0 +1,29 @@
+[package]
+name = "samantha"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Samantha lives inside your Rust program."
+license = "MIT"
+repository = "https://github.com/gharman/samantha"
+readme = "README.md"
+publish = false
+exclude = ["examples/training-run", "tests/host"]
+
+[features]
+default = ["tap"]
+# Watch what the program prints. It defines the C functions `write` and `writev`
+# for the whole program (see DECISIONS.md). Without it, Samantha sees no output.
+tap = []
+
+[dependencies]
+gimli = { version = "0.32", default-features = false, features = ["read", "std"] }
+libc = "0.2"
+object = { version = "0.37", default-features = false, features = ["read", "std"] }
+regex = "1.10"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[workspace]
+members = ["."]
