@@ -323,6 +323,13 @@ def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None
 
             inventory = read_source(Path(entry).resolve(), root)
             save_json(state / "source-inventory.json", inventory)
+            from .act.directives import Limits
+
+            limits = Limits(
+                inventory["directives"],
+                [f["text"] for p, f in inventory["files"].items() if p.endswith(".py")],
+            )
+            _resident.limits = limits
             docstring = next(
                 (v["docstring"] for v in inventory["files"].values() if v["docstring"]),
                 None,
@@ -337,7 +344,9 @@ def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None
                 f"- Entry point: {relative_entry}\n"
                 f"- Current purpose: {theory}\n"
                 f"- Operator goal: {config.goal or 'not specified'}\n"
-                f"- Daemon directives: {directives or 'none'}\n\n"
+                f"- Daemon directives: {directives or 'none'}\n"
+                + "".join(f"- {line}\n" for line in limits.report())
+                + "\n"
                 "## Entry source\n\n```python\n"
                 f"{entry_source[:20_000]}\n```\n"
             )
@@ -357,6 +366,15 @@ def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None
                 goal_status,
                 len(inventory["directives"]),
             )
+            if config.mode == "act":
+                for line in limits.report():
+                    LOG.info(line)
+                unread = set(inventory["truncated"]) - set(inventory["files"])
+                if unread:
+                    LOG.info(
+                        "directives in %s file(s) past the source budget are not read",
+                        len(unread),
+                    )
         except Exception as exc:
             LOG.warning("source inventory disabled: %s", exc)
     (state / "model.md").touch(exist_ok=True)

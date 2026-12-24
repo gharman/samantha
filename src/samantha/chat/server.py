@@ -4,11 +4,19 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import socket
 import threading
 from pathlib import Path
 from typing import Any
 from .protocol import decode, encode
+
+# Commands that need no model: the answer must not wait for one, or depend on it.
+_REVERT_ALL = re.compile(
+    r"\s*/?(?:please\s+)?(?:revert|undo)\s+(?:all|everything)"
+    r"(?:\s+(?:of\s+)?(?:the\s+|your\s+)?(?:changes|interventions))?\s*[.!]*\s*",
+    re.I,
+)
 
 
 class ChatServer:
@@ -86,8 +94,12 @@ class ChatServer:
                 "chat", direction="in", text=json.dumps(message)
             )
             try:
-                with self._turn:
-                    response = self._handle(message)
+                if _REVERT_ALL.fullmatch(str(message.get("text", ""))):
+                    # Not behind another terminal's request, which can take minutes.
+                    response = self._revert_all()
+                else:
+                    with self._turn:
+                        response = self._handle(message)
             except Exception as exc:
                 logging.getLogger("samantha").warning("chat request failed: %s", exc)
                 response = {
@@ -142,6 +154,18 @@ class ChatServer:
         else:
             reply = "Cognition is dormant; configure OPENAI_API_KEY in .env."
         return {"ok": True, "mode": self.resident.config.mode, "reply": reply}
+
+    def _revert_all(self) -> dict[str, Any]:
+        """'revert all' or 'undo everything': back to the values at the start."""
+        mode = self.resident.config.mode
+        actuator = getattr(self.resident, "actuator", None)
+        if actuator is None:
+            reply = f"Nothing to revert: Samantha changes nothing in {mode} mode."
+            if mode == "act":
+                reply = "Nothing to revert: act mode is not running (see the terminal)."
+        else:
+            reply = actuator.revert_all()
+        return {"ok": True, "mode": mode, "reply": reply}
 
     def _resolve(self, target: str) -> dict[str, Any]:
         """Operator closes open flags: '/resolve <id>' or '/resolve all'."""

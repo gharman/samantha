@@ -21,13 +21,54 @@ class ActController:
         self.runtime = RuntimeOperator(resident)
         # Chat turns and autonomous turns share one live graph.
         self._turn = threading.Lock()
+        # revert_all() adds one. A turn that began before it must not change anything.
+        self._generation = 0
 
     def handle(self, operator_text: str, synthesize: bool = True) -> str:
         """One act turn. synthesize=False: no model call after a change; the
         reply is the receipt and the planner's reply (miss-line turns, which
         answer no operator question)."""
         with self._turn:
-            return self._handle(operator_text, synthesize)
+            try:
+                return self._handle(operator_text, synthesize)
+            except _Superseded:
+                return SUPERSEDED
+
+    def revert_all(self) -> str:
+        """Bring back the values from before the first open change, and say what
+        could not be reverted. No model call, and no wait for a turn that is still
+        planning: that turn ends without a change."""
+        with self.runtime.running:
+            self._generation += 1
+            done = self.runtime.revert_all()
+        if done["reverted"]:
+            lines = [f"Reverted {len(done['reverted'])} change(s), newest first:"]
+            lines += [f"✓ {change}" for change in done["reverted"]]
+        elif done["failed"]:
+            lines = ["Nothing was reverted."]
+        else:
+            lines = ["Nothing to revert: no change of mine is active."]
+        if done["failed"]:
+            lines.append("Could not be reverted (still changed):")
+            lines += [f"✗ {problem}" for problem in done["failed"]]
+        if done["permanent"]:
+            lines.append("Has no inverse (it already ran):")
+            lines += [f"• {change}" for change in done["permanent"][-20:]]
+        if getattr(self.resident.config, "autonomy", "off") == "goal":
+            lines.append(
+                "SAMANTHA_AUTONOMY=goal is still on: I can change the program again "
+                "when the goal is not met."
+            )
+        return "\n".join(lines)
+
+    def _execute(
+        self, started: int, intent: str, operations: list[dict[str, Any]], lifetime: str
+    ) -> InterventionGroup:
+        """Run operations, unless the operator reverted all since the turn began."""
+        with self.runtime.running:
+            if self._generation != started:
+                raise _Superseded
+            return self.runtime.execute(intent, operations, lifetime)
 
     def prepare(self, request: str, max_rounds: int = 3) -> dict[str, Any] | None:
         """Plan a move now and apply nothing (SAMANTHA_AUTONOMY_TRIGGER).
@@ -54,6 +95,7 @@ class ActController:
         if not planner:
             return "Runtime planning is unavailable, so nothing was changed."
         with self._turn:
+            started = self._generation
             move = self._plan_move(planner, request, max_rounds)
             refused, kept = list(move.get("refused", [])), []
             for op in move["operations"]:
@@ -70,7 +112,10 @@ class ActController:
                 return " ".join(filter(None, (reply or "Nothing given back.", refusal)))
             # Lifetime "process": a "temporary" give-back would undo itself when it
             # expired, with no slack line to justify that.
-            group = self.runtime.execute(request, kept, "process")
+            try:
+                group = self._execute(started, request, kept, "process")
+            except _Superseded:
+                return SUPERSEDED
             planned = f"Planned before the change: {reply}" if reply else ""
             return self._receipt(group, " ".join(filter(None, (planned, refusal))))
 
@@ -130,6 +175,8 @@ class ActController:
                 refused.append(f"{op['path']}: {value!r} is not a number")
             elif bounds and not bounds[0] <= value <= bounds[1]:
                 refused.append(f"{op['path']}: {value!r} is outside {tuple(bounds)}")
+            elif reason := self.runtime.limited(self.runtime.graph.get(op["path"]), op):
+                refused.append(f"{op['path']}: {reason}")
             else:
                 kept.append(op)
         return {
@@ -160,6 +207,7 @@ class ActController:
         planner = getattr(self.llm, "plan_action", None)
         if not planner:
             return self._plain_fallback(operator_text)
+        started = self._generation
         transcript: list[dict[str, Any]] = []
         observed: set[str] = set()
         round_number = 0
@@ -174,7 +222,8 @@ class ActController:
             operations = self._decode_operations(plan.get("operations", []))
             if not operations:
                 return str(plan.get("reply") or self._plain_fallback(operator_text))
-            group = self.runtime.execute(
+            group = self._execute(
+                started,
                 operator_text,
                 operations,
                 str(plan.get("lifetime") or "contextual"),
@@ -292,12 +341,15 @@ class ActController:
                 ),
                 "revert": (
                     "undo an active intervention: path is its id from "
-                    "active_interventions, or 'last' for the most recent"
+                    "active_interventions, 'last' for the most recent, or 'all' to "
+                    "return to the values from before the first change"
                 ),
             },
             "project_theory": self._project_theory(),
             "source_structure": structure,
             "declared_knobs": self.runtime.declared_knobs(),
+            # '# daemon:' directives that the executor checks; it refuses the rest.
+            "enforced_limits": self._enforced_limits(),
             "live_paths": inventory,
             "active_interventions": [
                 group.summary() for group in self.runtime.revertible()
@@ -379,6 +431,10 @@ class ActController:
                 "post-action synthesis failed: %s", exc
             )
             return planned_reply or f"Post-action explanation failed: {exc}"
+
+    def _enforced_limits(self) -> list[str]:
+        limits = getattr(self.resident, "limits", None)
+        return [limit.describe() for limit in limits.enforced] if limits else []
 
     def _open_findings(self) -> list[dict[str, Any]]:
         """Open flags from sentinel wakes, and the latest questions and proposals."""
@@ -508,6 +564,15 @@ class ActController:
         return (
             str(converse(messages)) if converse else "Runtime planning is unavailable."
         )
+
+
+SUPERSEDED = (
+    "The operator reverted all changes while I was planning, so I changed nothing."
+)
+
+
+class _Superseded(Exception):
+    """The operator reverted all changes after this turn began."""
 
 
 def _knob_value(path: str) -> Any:
