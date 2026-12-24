@@ -51,6 +51,9 @@ class InterventionGroup:
     rewrites: list[str] = field(default_factory=list)
     status: str = "active"
     expires_at: float | None = None
+    # Observer.position() just before the first operation ran: it splits the program
+    # output into before and after the change. None: no observer.
+    output_position: int | None = None
 
     def summary(self) -> dict[str, Any]:
         summary = {
@@ -109,6 +112,10 @@ class RuntimeOperator:
         self.graph.refresh()
         group = InterventionGroup(uuid.uuid4().hex[:10], intent, lifetime)
         self.groups[group.id] = group
+        # After the refresh: it can take long enough for the program to print more.
+        observer = getattr(self.resident, "observer", None)
+        if observer and hasattr(observer, "position"):
+            group.output_position = observer.position()
         for operation in operations:
             result = self._execute_one(group, operation)
             group.results.append(result)

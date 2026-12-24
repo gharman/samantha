@@ -16,6 +16,7 @@ from samantha.act.controller import ActController
 from samantha.act.introspect import RuntimeGraph
 from samantha.act.ledger import Ledger
 from samantha.act.runtime import RuntimeOperator
+from samantha.observe import Observer
 from samantha.observe.logtap import Tee
 from samantha.state import Journal
 
@@ -1502,3 +1503,99 @@ def test_declared_knob_on_a_host_dataclass_can_still_be_set(
     ).results
     assert result.ok and result.verified
     assert weights.rare == 4.0
+
+
+class ChangeLLM:
+    """Plans one call that changes the program and keeps the answer's context."""
+
+    def __init__(self) -> None:
+        self.context: dict[str, object] = {}
+        self.prompt = ""
+
+    def plan_action(self, messages: object) -> dict[str, object]:
+        return plan(
+            {
+                "op": "call",
+                "effect": "write",
+                "path": "module:runtime_demo::ease",
+                "lifetime": "process",
+            }
+        )
+
+    def chat(self, messages: list[dict[str, str]]) -> str:
+        self.prompt, _, context = messages[0]["content"].partition("\n")
+        self.context = json.loads(context)
+        return "No effect is visible yet."
+
+
+def after_change(
+    tmp_path: Path, monkeypatch: object, before: int, after: int
+) -> tuple[ChangeLLM, list[str], list[str]]:
+    """The answer's two output lists: `before` lines, a change, `after` lines."""
+    module = runtime_module(tmp_path, monkeypatch)
+    current = resident(tmp_path)
+    current.observer = Observer(current.journal)
+
+    def ease() -> None:
+        for index in range(after):
+            current.observer.observe("stdout", f"hits 69/min #{index}")
+
+    ease.__module__ = module.__name__
+    module.ease = ease
+    for index in range(before):
+        current.observer.observe("stdout", f"hits 70/min #{index}")
+    llm = ChangeLLM()
+    assert "No effect is visible yet." in ActController(current, llm).handle("ease up")
+    lists = [
+        [item["text"] for item in llm.context[f"process_output_{when}_change"]]
+        for when in ("before", "after")
+    ]
+    return llm, *lists
+
+
+def test_answer_separates_output_before_and_after_the_change(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    llm, before, after = after_change(tmp_path, monkeypatch, before=30, after=2)
+    assert after == ["hits 69/min #0", "hits 69/min #1"]
+    assert before == [f"hits 70/min #{index}" for index in range(20, 30)]
+    assert "recent_process_activity_after_tools" not in llm.context
+    assert "Do not report them as an effect" in llm.prompt
+
+
+def test_answer_context_has_no_after_lines_when_nothing_was_printed(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    llm, before, after = after_change(tmp_path, monkeypatch, before=30, after=0)
+    assert (len(before), after) == (10, [])
+    assert "If process_output_after_change is empty" in llm.prompt
+
+
+def test_answer_keeps_the_newest_lines_when_the_buffer_wraps(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    _, before, after = after_change(tmp_path, monkeypatch, before=30, after=230)
+    assert before == []  # pushed out of the 200-line buffer
+    assert after == [f"hits 69/min #{index}" for index in range(180, 230)]
+
+
+def test_output_during_the_graph_refresh_counts_as_before_the_change(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    module = runtime_module(tmp_path, monkeypatch)
+    current = resident(tmp_path)
+    current.observer = Observer(current.journal)
+    operator = RuntimeOperator(current)
+    refresh = operator.graph.refresh
+
+    def slow_refresh() -> object:
+        current.observer.observe("stdout", "printed during the refresh")
+        return refresh()
+
+    monkeypatch.setattr(operator.graph, "refresh", slow_refresh)
+    group = operator.execute(
+        "change it",
+        [{"op": "set", "path": 'module:runtime_demo::config/"count"', "value": 2}],
+    )
+    assert module.config["count"] == 2
+    assert current.observer.since(group.output_position) == []
