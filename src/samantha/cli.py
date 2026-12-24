@@ -25,11 +25,41 @@ def runtime_dir() -> Path:
 
 
 def parser() -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(prog="samantha")
+    result = argparse.ArgumentParser(
+        prog="samantha",
+        description="Talk to Samantha in a running Python program.",
+        epilog="In the chat: 'revert all' undoes her changes, 'leave' takes her out of "
+        "the program, and 'bye' only closes this terminal's chat.",
+    )
     result.add_argument("--pid", type=int, help="connect to this Python process")
     result.add_argument(
         "--list", action="store_true", help="list running Samantha residents"
     )
+    commands = result.add_subparsers(dest="command", metavar="attach | detach")
+    attach = commands.add_parser(
+        "attach",
+        help="start her in a program that is already running (Python 3.14+)",
+        description="Start Samantha in a program that is already running, and open the "
+        "chat. Her settings come from this terminal: the environment, and .env in the "
+        "current folder.",
+    )
+    attach.add_argument("target", type=int, metavar="PID", help="the program's process")
+    attach.add_argument(
+        "--log",
+        metavar="PATH",
+        help="a file with the program's earlier output; she reads the end of it",
+    )
+    attach.add_argument(
+        "--wait",
+        type=float,
+        metavar="SECONDS",
+        default=60.0,
+        help="how long to wait for the program (default 60)",
+    )
+    detach = commands.add_parser(
+        "detach", help="take her out of a program; the program keeps running"
+    )
+    detach.add_argument("target", type=int, metavar="PID", help="the program's process")
     return result
 
 
@@ -103,6 +133,12 @@ def connect(path: Path) -> int:
                 try:
                     client.sendall(message.encode())
                 except (BrokenPipeError, ConnectionResetError, OSError):
+                    # She can have left at another terminal's request: then her last
+                    # words are here.
+                    last = _message(_rest(incoming))
+                    if last.get("left"):
+                        print(last["reply"])
+                        return 0
                     return _continue_detached(hello, line, delivered=False)
                 print("Samantha is working…", flush=True)
                 payload = incoming.readline()
@@ -113,11 +149,18 @@ def connect(path: Path) -> int:
                     print(f"⚑ {notice}")
                 print(response.get("reply") or response.get("error") or "No response.")
                 print()
-                if kind == "bye":
+                if kind == "bye" or response.get("left"):
                     break
         except (EOFError, KeyboardInterrupt):
             pass
     return 0
+
+
+def _rest(incoming: Any) -> bytes:
+    try:
+        return incoming.readline()
+    except OSError:
+        return b""
 
 
 def _continue_detached(
@@ -234,8 +277,8 @@ def _configure_history() -> None:
         return
     directory = Path.home() / ".samantha"
     history = directory / "cli-history"
-    directory.mkdir(parents=True, exist_ok=True)
     try:
+        directory.mkdir(parents=True, exist_ok=True)
         directory.chmod(0o700)
         readline.read_history_file(history)
     except FileNotFoundError:
@@ -263,6 +306,24 @@ def _message(line: bytes) -> dict[str, object]:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.command == "attach":
+        from samantha._attach import AttachError, attach
+
+        try:
+            return connect(attach(args.target, args.log, args.wait))
+        except AttachError as exc:
+            print(f"samantha attach: {exc}")
+            return 1
+        except KeyboardInterrupt:
+            return 130
+    if args.command == "detach":
+        from samantha._attach import detach
+
+        path = _select(args.target)
+        if path is None:
+            print(f"Samantha is not in process {args.target}.")
+            return 1
+        return detach(path)
     found = residents()
     if args.list:
         for pid, _ in found:

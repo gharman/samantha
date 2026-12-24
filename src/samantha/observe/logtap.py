@@ -63,6 +63,8 @@ class LogTap:
     def __init__(self, emit_line: Callable[[str, str], None]) -> None:
         self.handler = _Handler(emit_line)
         self._original: Any = None
+        self._installed: Any = None
+        self.active = False
 
     def start(self) -> None:
         if self._original is not None:
@@ -72,15 +74,21 @@ class LogTap:
 
         def call_handlers(logger: logging.Logger, record: logging.LogRecord) -> None:
             original(logger, record)
-            handler.handle(record)
+            if self.active:
+                handler.handle(record)
 
-        self._original = original
+        self._original, self._installed, self.active = original, call_handlers, True
         logging.Logger.callHandlers = call_handlers  # type: ignore[method-assign]
 
     def stop(self) -> None:
-        if self._original is not None:
+        self.active = False
+        if self._original is None:
+            return
+        # Another tool may have wrapped it after us: then ours stays in its chain,
+        # and only calls the original.
+        if logging.Logger.callHandlers is self._installed:
             logging.Logger.callHandlers = self._original  # type: ignore[method-assign]
-            self._original = None
+        self._original = self._installed = None
 
 
 class Tee:
@@ -104,8 +112,14 @@ class Tee:
         self.rewrite_lock = rewrite_lock or threading.Lock()
         self._buffer = ""
         self._last_frame = 0.0
+        # False after the tap stopped. The program can still hold this object (a
+        # logging handler, a wrapper of its own); it then only passes writes on.
+        self.active = True
 
     def write(self, data: str) -> int:
+        if not self.active:
+            self.wrapped.write(data)
+            return len(data)
         rendered = self._rewrite(data)
         self.wrapped.write(rendered)
         self._buffer += rendered
@@ -148,22 +162,27 @@ class StreamTap:
     def __init__(self, emit_line: Callable[[str, str], None]) -> None:
         self.emit_line = emit_line
         self.originals: tuple[Any, Any] | None = None
+        self.tees: tuple[Tee, ...] = ()
         self.rewrites: list[dict[str, Any]] = []
         self._rewrite_lock = threading.Lock()
 
     def start(self) -> None:
         self.originals = sys.stdout, sys.stderr
-        sys.stdout = Tee(
-            sys.stdout, "stdout", self.emit_line, self.rewrites, self._rewrite_lock
+        self.tees = tuple(
+            Tee(stream, source, self.emit_line, self.rewrites, self._rewrite_lock)
+            for stream, source in zip(self.originals, ("stdout", "stderr"))
         )
-        sys.stderr = Tee(
-            sys.stderr, "stderr", self.emit_line, self.rewrites, self._rewrite_lock
-        )
+        sys.stdout, sys.stderr = self.tees
 
     def stop(self) -> None:
-        if self.originals:
-            sys.stdout, sys.stderr = self.originals
-            self.originals = None
+        if not self.originals:
+            return
+        for tee, original in zip(self.tees, self.originals):
+            tee.active = False
+            # The program may have replaced the stream since; then its own stays.
+            if getattr(sys, tee.source) is tee:
+                setattr(sys, tee.source, original)
+        self.originals, self.tees = None, ()
 
     def add_rewrite(
         self, match: str, replace: str, source: str | None, lifetime: str

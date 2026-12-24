@@ -18,6 +18,8 @@ _REVERT_ALL = re.compile(
     re.I,
 )
 
+_LEAVE = re.compile(r"\s*/?leave\s*[.!]*\s*", re.I)
+
 
 class ChatServer:
     def __init__(self, resident: Any, runtime: Path) -> None:
@@ -28,6 +30,7 @@ class ChatServer:
         self.running = False
         # Several terminals may attach at once; their requests take turns.
         self._turn = threading.Lock()
+        self._clients: set[socket.socket] = set()
 
     def start(self) -> None:
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -57,6 +60,9 @@ class ChatServer:
                 if self.running:
                     logging.getLogger("samantha").warning("chat disabled: %s", exc)
                 return
+            if not self.running:  # stop() connected, only to end this wait
+                client.close()
+                return
             threading.Thread(
                 target=self._session,
                 args=(client,),
@@ -66,6 +72,7 @@ class ChatServer:
 
     def _session(self, client: socket.socket) -> None:
         # One operator's failure or disconnect must never end the chat plane.
+        self._clients.add(client)
         with client:
             try:
                 self._client(client)
@@ -73,6 +80,8 @@ class ChatServer:
                 pass
             except Exception as exc:
                 logging.getLogger("samantha").warning("chat client failed: %s", exc)
+            finally:
+                self._clients.discard(client)
 
     def _client(self, client: socket.socket) -> None:
         client.sendall(
@@ -98,6 +107,8 @@ class ChatServer:
                 if _REVERT_ALL.fullmatch(str(message.get("text", ""))):
                     # Not behind another terminal's request, which can take minutes.
                     response = self._revert_all()
+                elif _LEAVE.fullmatch(str(message.get("text", ""))):
+                    response = self._leave(client)
                 else:
                     with self._turn:
                         response = self._handle(message)
@@ -112,6 +123,9 @@ class ChatServer:
                 "chat", direction="out", text=json.dumps(response)
             )
             client.sendall(encode("status", **response))
+            if response.get("left"):
+                self.resident.journal.close()
+                break
             if message["type"] == "bye":
                 break
 
@@ -169,6 +183,15 @@ class ChatServer:
             reply = actuator.revert_all()
         return {"ok": True, "mode": mode, "reply": reply}
 
+    def _leave(self, client: socket.socket) -> dict[str, Any]:
+        """'leave': she goes out of the program, and the program keeps running."""
+        self._clients.discard(client)  # this one gets the answer from _client()
+        return self._goodbye(self.resident.leave())
+
+    @staticmethod
+    def _goodbye(reply: str) -> dict[str, Any]:
+        return {"ok": True, "mode": "off", "reply": reply, "left": True}
+
     def _resolve(self, target: str) -> dict[str, Any]:
         """Operator closes open flags: '/resolve <id>' or '/resolve all'."""
         cognition = getattr(self.resident, "cognition", None)
@@ -184,9 +207,28 @@ class ChatServer:
             reply = f"Resolved: {', '.join(closed)}" if closed else "No such open flag."
         return {"ok": True, "mode": self.resident.config.mode, "reply": reply}
 
-    def stop(self) -> None:
+    def stop(self, goodbye: str | None = None) -> None:
+        """goodbye: what the other terminals get at their next line, when she leaves a
+        program that goes on."""
         self.running = False
         if self.sock:
+            # Closing a socket does not wake a thread that waits in accept(); a
+            # connection does.
+            with socket.socket(socket.AF_UNIX) as wake:
+                wake.settimeout(1)
+                try:
+                    wake.connect(str(self.path))
+                except OSError:
+                    pass
+            if self.thread and self.thread is not threading.current_thread():
+                self.thread.join(timeout=1)
             self.sock.close()
+        for client in list(self._clients):
+            try:
+                if goodbye:
+                    client.sendall(encode("status", **self._goodbye(goodbye)))
+                client.shutdown(socket.SHUT_RD)
+            except OSError:
+                pass
         self.path.unlink(missing_ok=True)
         (self.runtime / f"{os.getpid()}.pid").unlink(missing_ok=True)

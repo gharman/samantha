@@ -106,6 +106,21 @@ could send source code or a key to the wrong company. Samantha checks each struc
 reply against its schema herself, for every provider, because a local server can
 accept `response_format` and ignore it.
 
+## Attach to a running program
+
+`samantha attach` uses `sys.remote_exec` (PEP 768) only, so it needs Python 3.14;
+there is no ptrace or gdb path for older versions. The script that runs in the target
+starts a thread and returns at once. Python runs it in the main thread between two
+instructions of the program, which can hold a lock at that moment, so work done there
+could deadlock the program. The operator's settings go in a file with mode 0600, not
+in the script or the target's environment: child processes of the target would inherit
+a key from there. If the operator stops waiting, that file is deleted, and the script
+does nothing when it runs later.
+
+Taps can now be removed while the program runs. A stream or a method that the program
+wrapped in the meantime is left alone, and Samantha's part in it becomes a plain
+pass-through.
+
 ## Owning-thread calls without host hooks
 
 Thread-affine objects reject calls from the chat thread. Rather than require a host

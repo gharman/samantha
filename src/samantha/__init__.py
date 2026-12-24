@@ -124,6 +124,8 @@ def _multiprocessing_child() -> bool:
 def _should_arm() -> bool:
     if os.getenv("SAMANTHA") == "off" or _invoked_as_cli():
         return False
+    if hasattr(sys, "_samantha_attach"):
+        return False  # `samantha attach` imports her, and starts her itself
     return not _multiprocessing_child() or _truthy(os.getenv("SAMANTHA_ARM_CHILDREN"))
 
 
@@ -138,16 +140,23 @@ def _report_disabled(error: Exception) -> None:
         pass
 
 
-def _application_entry() -> str | None:
-    """Prefer the importing application frame over a generated console shim."""
+def _in_environment(path: Path) -> bool:
+    """Installed code, not the operator's own."""
+    return bool({".venv", "venv", "site-packages"} & set(path.parts))
+
+
+def _application_entry(files: list[str] | None = None) -> str | None:
+    """Prefer the importing application frame over a generated console shim.
+    files: the candidates, most important first (default: the import's own stack)."""
     package = Path(__file__).resolve().parent
     cwd = Path.cwd().resolve()
-    for frame in inspect.stack()[1:]:
-        candidate = Path(frame.filename).resolve()
-        parts = set(candidate.parts)
+    if files is None:
+        files = [frame.filename for frame in inspect.stack()[1:]]
+    for filename in files:
+        candidate = Path(filename).resolve()
         if not candidate.is_file() or package in candidate.parents:
             continue
-        if {".venv", "venv", "site-packages"} & parts:
+        if _in_environment(candidate):
             continue
         if candidate == cwd or cwd in candidate.parents:
             return str(candidate)
