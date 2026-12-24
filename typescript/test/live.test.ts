@@ -198,6 +198,15 @@ test("the host stays itself", parallel, async (t) => {
     assert.equal(host.stdout.match(/resident armed/g)?.length, 1);
   });
 
+  await t.test("cluster workers get a resident only when you ask for it", async (t) => {
+    for (const [setting, expected] of [[undefined, 1], ["1", 2]] as const) {
+      const host = run(t, "odd/exit.ts", setting ? { SAMANTHA_ARM_CHILDREN: setting } : {}, ["cluster"]);
+      assert.equal(await host.exit(), 0);
+      assert.match(host.stdout, /cluster worker ran/);
+      assert.equal(host.stderr.match(/resident armed/g)?.length, expected);
+    }
+  });
+
   await t.test("SAMANTHA=off leaves no trace, and expose still works", async (t) => {
     const host = run(t, "odd/exit.ts", { SAMANTHA: "off" });
     assert.equal(await host.exit(), 0);

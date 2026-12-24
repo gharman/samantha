@@ -11,6 +11,14 @@ if (how === "throw") {
     throw new Error("host bug");
   }, 1_000);
 }
+if (how === "cluster") {
+  const { default: cluster } = await import("node:cluster");
+  if (cluster.isPrimary) cluster.fork();
+  else {
+    console.log("cluster worker ran");
+    cluster.worker!.disconnect();
+  }
+}
 if (how === "spawn") {
   const { spawnSync } = await import("node:child_process");
   const { Worker } = await import("node:worker_threads");
