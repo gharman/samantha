@@ -112,6 +112,8 @@ class SamanthaLog(logging.Handler):
                     if name not in KNOBS:
                         self.feed.add("change", f"Samantha set {name} -> "
                                       f"{line.rsplit('→', 1)[1].strip()}")
+        elif kind == "replaced" and text:  # SAMANTHA=hack: she rewrote a function
+            self.feed.add("change", f"Samantha rewrote {text.split(';')[0]}")
         elif "failed" in message and record.levelno >= logging.WARNING:
             self.feed.add("error", f"Samantha: {message}")
 
@@ -133,7 +135,7 @@ def samantha_status() -> tuple[str, str]:
         return "status", "is reading the game (about 20 s)..."
     if cog.preparing:
         return "status", "is planning her first move..."
-    autonomous = current.config.mode == "act" and current.config.autonomy == "goal"
+    autonomous = current.config.mode in ("act", "hack") and current.config.autonomy == "goal"
     if autonomous and getattr(current.config, "autonomy_slack", None):
         return "status", "is watching: easier when you get hit, harder when you cruise."
     if autonomous and getattr(current.config, "autonomy_trigger", None):

@@ -121,6 +121,25 @@ Taps can now be removed while the program runs. A stream or a method that the pr
 wrapped in the meantime is left alone, and Samantha's part in it becomes a plain
 pass-through.
 
+## Hack mode is a separate mode with its own schema
+
+"No code from the model" stays the default. `SAMANTHA=hack` is a mode, not a setting of
+act mode, so one word in the environment shows what the operator accepted. The gate is
+in two places: the strict schema of the other modes has no `replace` operation and no
+`source` field, and the runtime refuses the operation in any other mode.
+
+The function object is replaced, not its `__code__`. The original object is never
+touched, so a revert is exact and can be checked by identity. The new source is compiled
+inside a function that has the closure names and inside a class with the same name,
+because that gives `super()`, private names, and `nonlocal` their old meaning. For
+`until_failure` the check is compiled into the body: a wrapper would change what a
+generator or a coroutine is.
+
+The parameters must stay as they are. A caller that breaks after a swap fails far from
+the change, and the model does not see all callers. Directives are checked against the
+names that the new code sets. This finds a plain mistake; it is not a security boundary,
+and the guide says so.
+
 ## Owning-thread calls without host hooks
 
 Thread-affine objects reject calls from the chat thread. Rather than require a host

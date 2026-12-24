@@ -119,9 +119,12 @@ class ModelClient:
         """Return unconstrained conversational text rather than structured actions."""
         return self._answer(messages, CONVERSE)
 
-    def plan_action(self, messages: list[dict[str, str]]) -> dict[str, Any]:
+    def plan_action(
+        self, messages: list[dict[str, str]], hack: bool = False
+    ) -> dict[str, Any]:
+        """hack: the plan can replace a function (SAMANTHA=hack)."""
         """Plan runtime tool use with a strict, non-code schema."""
-        return self._structured(messages, PLAN, _action_plan_format())
+        return self._structured(messages, PLAN, _action_plan_format(hack))
 
     def check(self) -> None:
         """Validate credentials, connectivity, and model access without token usage."""
@@ -543,7 +546,7 @@ def _wake_format() -> dict[str, Any]:
     }
 
 
-def _action_plan_format() -> dict[str, Any]:
+def _action_plan_format(hack: bool = False) -> dict[str, Any]:
     operation = {
         "type": "object",
         "properties": {
@@ -595,6 +598,11 @@ def _action_plan_format() -> dict[str, Any]:
         ],
         "additionalProperties": False,
     }
+    if hack:
+        # Only here can a model send code; no other mode has a field for it.
+        operation["properties"]["op"]["enum"].append("replace")
+        operation["properties"]["source"] = {"type": ["string", "null"]}
+        operation["required"].append("source")
     return {
         "type": "json_schema",
         "name": "samantha_runtime_plan",

@@ -12,6 +12,7 @@ and the two demos, see the [README](../README.md).
 - [Start her in a running program](#start-her-in-a-running-program)
 - [Show Samantha's messages in your own program](#show-samanthas-messages-in-your-own-program)
 - [What Samantha can change, and the limits](#what-samantha-can-change-and-the-limits)
+- [Hack mode: she rewrites a function](#hack-mode-she-rewrites-a-function)
 - [Memory and the journal](#memory-and-the-journal)
 - [The demos in detail](#the-demos-in-detail)
 - [Development and tests](#development-and-tests)
@@ -46,7 +47,7 @@ program gets no messages.
 If Samantha cannot start, your program keeps running and one
 `[samantha] disabled: <error>` line goes to stderr.
 
-**What goes to the model API.** In `advise` and `act` modes Samantha sends
+**What goes to the model API.** In `advise`, `act`, and `hack` modes Samantha sends
 these to the [model provider](#model-providers) (OpenAI, Anthropic, or the server
 at `SAMANTHA_BASE_URL`): your project's Python files (up
 to 180,000 characters), README and `pyproject.toml`, lines of stdout, stderr,
@@ -81,7 +82,7 @@ key came from.
 | `OPENAI_API_KEY` | none | The OpenAI key. With no key and no local model, Samantha observes but does not think or talk. |
 | `ANTHROPIC_API_KEY` | none | The Anthropic key. |
 | `SAMANTHA_PROVIDER` | from the key | `openai`, `anthropic`, or `local` ([model providers](#model-providers)). Needed when both keys are set, and for a local model. |
-| `SAMANTHA` | `advise` | The mode: `off`, `observe`, `advise`, or `act` ([modes](#modes-and-autonomy)). |
+| `SAMANTHA` | `advise` | The mode: `off`, `observe`, `advise`, `act`, or `hack` ([modes](#modes-and-autonomy)). |
 | `SAMANTHA_AUTONOMY` | `off` | `goal`: in act mode, Samantha acts by herself on an unmet goal. |
 | `SAMANTHA_AUTONOMY_DWELL` | `600` | Seconds between two autonomous turns for one series, and between two wakes for one repeating line (at least 30). |
 | `SAMANTHA_AUTONOMY_TRIGGER` | none | A regular expression. With `SAMANTHA_AUTONOMY=goal` in act mode, a line of program output that matches it is a miss against the goal ([miss lines](#miss-lines)). |
@@ -239,8 +240,9 @@ still works. `samantha.event("text")` writes a note to the journal.
 | `observe` | watches and keeps her journal; no model calls, no chat. |
 | `advise` (default) | also thinks and talks: flags, questions, proposals, chat. She changes nothing. |
 | `act` | can also change the running program, through audited operations. |
+| `hack` | can also replace a function of your program with code that the model writes ([hack mode](#hack-mode-she-rewrites-a-function)). |
 
-In act mode she changes the program only when you ask in the chat, unless you
+Where this guide says act mode, it is true for `hack` too. In act mode she changes the program only when you ask in the chat, unless you
 set `SAMANTHA_AUTONOMY=goal`. Then a goal gap also gets one act turn: Samantha
 plans and, if the goal, the directives, and the bounds allow a change that she
 predicts closes the gap, she makes it. This happens at most once per series
@@ -343,7 +345,7 @@ reply lists what is reverted, what could not be, and what has no inverse (an
 `bye` closes only your terminal's chat. `leave` takes Samantha out of the program,
 which keeps running. `samantha detach PID` does the same with no chat. She removes
 her output and log taps, her threads, and her socket. Values that she changed stay as
-they are. She undoes the changes that cannot work without her: interceptors and
+they are, and so do functions that she replaced with the lifetime `process`. She undoes the changes that cannot work without her: interceptors and
 output rewrites (they run her code), and `temporary` and `until_failure` changes
 (nobody would be there to undo them). The reply lists both. To go back to the values
 from before her first change, type `revert all` first.
@@ -434,8 +436,10 @@ paths of that map:
 
 What the code enforces:
 
-- **No code from the model.** The model cannot send code to run, and the
-  operations have no `import` and no source file write.
+- **No code from the model.** The model never sends code to run. It can still
+  call functions in your program, and some of those can run code. The operations
+  have no `import` and no source file write. Only `SAMANTHA=hack` changes this
+  ([hack mode](#hack-mode-she-rewrites-a-function)).
 - **A small denylist of calls.** `call` and `intercept` refuse `eval`,
   `exec`, `compile`, all of `subprocess`, and `os.system`, `os.popen`,
   `os.spawn*`, and `os.execv*`.
@@ -491,6 +495,66 @@ Calls run on Samantha's chat thread. Coroutines run on the host's event loop.
 An object that belongs to one thread (for example a sqlite3 connection) is
 called on that thread, at its next line, with `sys.monitoring`.
 
+## Hack mode: she rewrites a function
+
+`SAMANTHA=hack` is act mode with one more operation, `replace`: Samantha reads the
+source of a function or a method of your program, the model writes a new version, and
+she puts it in the place of the old one while the program runs. No other mode has this
+operation. In `act` mode the model has no field to send code in, and the runtime
+refuses the operation too.
+
+```console
+SAMANTHA=hack python train.py
+samantha-demo training --hack      # the demo, with the same mode
+```
+
+Then ask in the chat, for example: `quotas() gives the rare region no points. Rewrite
+it so that each region gets at least two.` If you want to see the change first, say so:
+the reply shows the diff, and nothing changes until you agree. With
+`SAMANTHA_AUTONOMY=goal` she can also replace a function by herself, for a goal gap.
+The first move, miss lines, and slack lines still only set declared knobs.
+
+**The risk.** The new code runs in your process with your program's rights. It can
+delete files, use the network, and read secrets, like any code in your program. The
+checks below catch mistakes. They are not a sandbox, and nobody reviews the code before
+it runs, unless you ask for the diff first. The model also reads your program's output,
+so text from outside that your program prints can influence the code. Use hack mode only
+on a program and with data where you accept this, and not in production.
+
+What happens at a swap:
+
+- The new function gets the old one's module, closure, class (for `super()` and private
+  names), default values, and annotations. None of its code runs at the swap; it runs
+  when your program calls it.
+- Samantha replaces the function in each place that she can reach: its module or class,
+  other project modules that imported it by name, dictionaries, and stored bound
+  methods. A library that stored the function (a thread target, a callback) keeps the old
+  one. A call that already runs ends with the old code, so a change to a `main()` that
+  never returns has no effect. The receipt says this.
+- The reply, or for an autonomous turn the terminal, shows the diff. The journal row has
+  the diff, the old and the new source, the reason, and the evidence: your request or the
+  goal gap, and the last lines of output.
+- `revert all`, or "undo the last change", puts the original function object back. Your
+  source files never change. To keep a fix, copy it from the journal into your source.
+
+Lifetimes are the same as for other changes. With `until_failure`, the first exception
+that leaves the new function also puts the old one back, before the caller sees the
+exception. The planner is told to prefer it for code that can fail.
+
+What she cannot replace:
+
+- code outside your project: the standard library, `site-packages`, a venv, and Samantha;
+- a lambda, a class, a function that is not written in Python, a function with a
+  decorator that wraps it, and a function that one of her interceptors is on;
+- a function whose parameters would change (new ones at the end, with a default, are
+  allowed), or that would change between a plain function, a generator, and a coroutine;
+- a function on a [protected path](#what-samantha-can-change-and-the-limits), and a
+  function, a class, or a module that a `# daemon: <name> ... hands off` line names.
+
+New code that sets a name with an enforced range or hands-off line is refused too, except
+a constant inside the range. This check reads the code. It does not follow what the code
+does through other names or calls.
+
 ## Memory and the journal
 
 Samantha keeps her memory in `~/.samantha/<project-id>/` (or under
@@ -516,7 +580,7 @@ not replaced, so you can edit a demo and run it again; delete the folder to get 
 original back. In a git checkout there is no copy: `samantha-demo NAME` and
 `python demo.py NAME` run the files in `examples/`.
 
-It starts the demo with `SAMANTHA=act`,
+It starts the demo with `SAMANTHA=act` (`--hack`: `SAMANTHA=hack`),
 `SAMANTHA_AUTONOMY=goal` (`--wait`: `SAMANTHA_AUTONOMY=off`), and
 `SAMANTHA_AUTONOMY_DWELL=90`. For the aliens demo (not with `--wait`) it also
 sets `SAMANTHA_AUTONOMY_TRIGGER=^too hard\b`,
@@ -660,6 +724,8 @@ a key. `RUN_EXAMPLE_STORIES=1` runs them, once for each model provider's protoco
 has a mode in which the player is not hit after Samantha's first change
 (`--dodge`), to test the "too easy" lines.
 
+`tests/stories/hack_story.py` runs the training demo with `SAMANTHA=hack`: she rewrites
+`Generator.quotas` while the training runs, and `revert all` puts the original back.
 `tests/stories/attach_story.py` (Python 3.14) starts the training demo without
 Samantha, attaches her at round 20, and takes her out after her change.
 

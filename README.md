@@ -102,7 +102,11 @@ model API. By default Samantha only gives advice. `SAMANTHA=act` lets her
 change the program, and `SAMANTHA_AUTONOMY=goal` lets her do it without being
 asked. In act mode she can set any attribute and call any function that she
 can reach in the live program, not only the declared knobs. Type `revert all`
-in the chat to undo all her changes. Read
+in the chat to undo all her changes. `SAMANTHA=hack` goes one step further: she can
+[replace a function](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md#hack-mode-she-rewrites-a-function)
+of your program with code that the model writes, while it runs. That code has all
+the rights of your program, so try it on the demo first:
+`samantha-demo training --hack`. Read
 [what she can change, and the limits](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md#what-samantha-can-change-and-the-limits)
 before you use act mode on a program that matters. The
 [guide](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md) has the details: settings, chat, limits, and the demos.

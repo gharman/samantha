@@ -72,6 +72,8 @@ class SamanthaSaid(logging.Handler):
                     for line in text.splitlines() if line.startswith("✓ ") and "→" in line]
             if done:
                 self.lines.append("Samantha (changed, live): " + ", ".join(done))
+        elif kind == "replaced" and text:  # SAMANTHA=hack: she rewrote a function
+            self.lines.append(f"Samantha (rewrote) {text.split(';')[0]}")
 
 
 said = SamanthaSaid()

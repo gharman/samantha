@@ -9,6 +9,7 @@ import socket
 import threading
 from pathlib import Path
 from typing import Any
+from ..act import acts
 from .protocol import decode, encode
 
 # Commands that need no model: the answer must not wait for one, or depend on it.
@@ -177,8 +178,8 @@ class ChatServer:
         actuator = getattr(self.resident, "actuator", None)
         if actuator is None:
             reply = f"Nothing to revert: Samantha changes nothing in {mode} mode."
-            if mode == "act":
-                reply = "Nothing to revert: act mode is not running (see the terminal)."
+            if acts(self.resident.config):
+                reply = f"Nothing to revert: {mode} mode is not running (see the terminal)."
         else:
             reply = actuator.revert_all()
         return {"ok": True, "mode": mode, "reply": reply}
