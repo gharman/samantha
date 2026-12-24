@@ -27,8 +27,12 @@ sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 
 [workspace]
-members = [".", "tests/host"]
+members = [".", "examples/training-run", "tests/host"]
 default-members = ["."]
+
+# The training demo is slow without optimization.
+[profile.dev.package.training-run]
+opt-level = 2
 
 # The end-to-end tests change a static that only the debug information describes.
 [profile.release.package.samantha-host-program]

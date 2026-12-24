@@ -1,0 +1,11 @@
+[package]
+name = "training-run"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Distill: teach a small student network to imitate a teacher function"
+license = "MIT"
+publish = false
+
+[dependencies]
+samantha = { path = "../.." }
