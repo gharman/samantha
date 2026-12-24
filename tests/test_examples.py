@@ -102,6 +102,8 @@ def test_demo_settings_too_hard_and_too_easy_lines_only_in_the_aliens_demo() -> 
     assert "SAMANTHA_AUTONOMY_SLACK" not in waiting
     assert demo.settings("training") == {"SAMANTHA": "act", "SAMANTHA_AUTONOMY": "goal",
                                          "SAMANTHA_AUTONOMY_DWELL": "90"}
+    # Model-written code only with --hack.
+    assert demo.settings("training", hack=True)["SAMANTHA"] == "hack"
 
 
 def test_aliens_status_line_is_not_a_metric() -> None:
@@ -342,6 +344,18 @@ def test_training_story_chat_path(tmp_path: Path, provider: str) -> None:
     _needs("numpy", "matplotlib")
     result = _run(STORIES, ["training_story.py", "--wait", "--provider", provider, "--out",
                             str(tmp_path / "out")], tmp_path, timeout=600)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FAIL" not in result.stdout
+
+
+@stories
+@each_provider
+def test_hack_story_she_rewrites_a_method_of_the_running_demo(
+    tmp_path: Path, provider: str
+) -> None:
+    _needs("numpy", "matplotlib")
+    result = _run(STORIES, ["hack_story.py", "--provider", provider,
+                            "--out", str(tmp_path / "out")], tmp_path, timeout=300)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout
 

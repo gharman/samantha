@@ -12,6 +12,7 @@ import uuid
 from collections import deque
 from typing import Any
 from .charter import CHARTER
+from samantha.act import acts
 from samantha.state import load_json
 
 
@@ -487,7 +488,7 @@ Analyzed {len(inventory.get("files", {}))} project files.
     def _act_on_gap(self, event: Any) -> None:
         """With SAMANTHA_AUTONOMY=goal in act mode, an unmet target gets one act turn."""
         cfg, actuator = self.resident.config, getattr(self.resident, "actuator", None)
-        if cfg.mode != "act" or getattr(cfg, "autonomy", "off") != "goal":
+        if not acts(cfg) or getattr(cfg, "autonomy", "off") != "goal":
             return
         if actuator is None or event.sentinel != "gap":
             return
@@ -535,7 +536,7 @@ Analyzed {len(inventory.get("files", {}))} project files.
     def _trigger_pattern(self) -> str | None:
         """The miss-line pattern, when goal autonomy in act mode uses one."""
         cfg = self.resident.config
-        if cfg.mode != "act" or getattr(cfg, "autonomy", "off") != "goal":
+        if not acts(cfg) or getattr(cfg, "autonomy", "off") != "goal":
             return None
         return getattr(cfg, "autonomy_trigger", None)
 
@@ -641,7 +642,7 @@ Analyzed {len(inventory.get("files", {}))} project files.
     def _slack_pattern(self) -> str | None:
         """The slack-line pattern, when goal autonomy in act mode uses one."""
         cfg = self.resident.config
-        if cfg.mode != "act" or getattr(cfg, "autonomy", "off") != "goal":
+        if not acts(cfg) or getattr(cfg, "autonomy", "off") != "goal":
             return None
         return getattr(cfg, "autonomy_slack", None)
 
@@ -723,7 +724,7 @@ Analyzed {len(inventory.get("files", {}))} project files.
                 self.resident.journal.write("question", **body)
                 self._notify(kind, body)
             elif kind in {"proposal", "intervene"}:
-                if kind == "intervene" and self.resident.config.mode != "act":
+                if kind == "intervene" and not acts(self.resident.config):
                     body = {
                         "kind": "config",
                         "body": body,
@@ -759,7 +760,7 @@ Analyzed {len(inventory.get("files", {}))} project files.
         """Answer a local operator without blocking host code."""
         if self.provider_ready is False:
             return f"Cognition is unavailable: {self.provider_error}"
-        if self.resident.config.mode == "act" and (
+        if acts(self.resident.config) and (
             actuator := getattr(self.resident, "actuator", None)
         ):
             return actuator.handle(text)

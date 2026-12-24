@@ -171,6 +171,39 @@ class Limits:
                 return limit.reason(reason)
         return None
 
+    def code_refusal(
+        self,
+        module: types.ModuleType | None,
+        qualname: str,
+        sets: dict[tuple[str, ...], list[Any]],
+    ) -> str | None:
+        """Why a function may not be replaced (SAMANTHA=hack): it, its class, or its
+        module is hands off, or the new code sets a limited name (sets: what the old
+        code did not set, with the constants, or ... for other values). This reads
+        the code; it cannot follow what the code does through other names."""
+        inside = [part for part in qualname.split(".") if part != "<locals>"]
+        chain = [*(_module_names(module) if module else []), *inside]
+        for limit in self.enforced:
+            if limit.bounds is None:
+                for end in range(1, len(chain) + 1):
+                    if limit.matches(chain[:end]):
+                        return limit.reason(f"{'.'.join(chain[:end])}: hands off")
+            for name, values in sets.items():
+                if not limit.matches(list(name)):
+                    continue
+                text = ".".join(name)
+                if limit.bounds is None:
+                    return limit.reason(f"the new code sets {text}: hands off")
+                for leaf in (leaf for value in values for leaf in _leaves(value)):
+                    if not _within(leaf, limit.bounds):
+                        low, high = limit.bounds
+                        shown = "a value that is not a constant" if leaf is ... else leaf
+                        return limit.reason(
+                            f"the new code sets {text} to {shown}, and the limit is "
+                            f"{low:g} to {high:g}"
+                        )
+        return None
+
     def _check(
         self,
         limit: Limit,

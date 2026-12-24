@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any
 
+from . import hack
 from .directives import _slot
 from .introspect import LiveNode, RuntimeGraph, _preview
 from .onthread import owner_thread, run_on_thread
@@ -57,6 +58,9 @@ class InterventionGroup:
     # Observer.position() just before the first operation ran: it splits the program
     # output into before and after the change. None: no observer.
     output_position: int | None = None
+    # Functions that this group replaced (SAMANTHA=hack), for the journal: the old and
+    # new source, the diff, the reason, and the evidence.
+    code: list[dict[str, Any]] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
         summary = {
@@ -72,6 +76,7 @@ class InterventionGroup:
 
 
 DEFAULT_TEMPORARY_S = 120.0
+STALE = "the file changed after the program loaded it, so its source is not what ran"
 # How long leave() waits for an operation that is still running.
 LEAVE_WAIT_S = 20.0
 
@@ -88,6 +93,11 @@ class RuntimeOperator:
         self.running = threading.RLock()
         # True after leave(): nothing changes any more.
         self.closed = False
+        # Model-written functions are possible in this mode only.
+        self.hack = getattr(getattr(resident, "config", None), "mode", None) == "hack"
+        # The functions that she wrote, and the source of each by its id.
+        self.made: list[types.FunctionType] = []
+        self.written: dict[int, hack.Source] = {}
 
     def inventory(
         self, query: str | None = None, limit: int = 500
@@ -140,7 +150,7 @@ class RuntimeOperator:
                 group.permanent.append(f"{result.op} {result.path}")
         if not any(result.ok for result in group.results):
             group.status = "failed"
-        elif lifetime == "temporary" and (group.undo or group.rewrites):
+        elif group.lifetime == "temporary" and (group.undo or group.rewrites):
             self._expire_later(group, operations)
         self.resident.journal.write(
             "intervention",
@@ -148,8 +158,9 @@ class RuntimeOperator:
             knob="runtime-group",
             old=None,
             new=[result.as_dict() for result in group.results],
-            prediction={"intent": intent, "lifetime": lifetime},
+            prediction={"intent": intent, "lifetime": group.lifetime},
             status=group.status,
+            **({"code": group.code} if group.code else {}),
         )
         return group
 
@@ -335,6 +346,13 @@ class RuntimeOperator:
                 return OperationResult(
                     op, "stdio", False, f"{type(exc).__name__}: {exc}"
                 )
+        if op == "replace":
+            try:
+                return self._replace(group, path, operation)
+            except Exception as exc:
+                known = isinstance(exc, (hack.HackError, KeyError))
+                detail = str(exc) if known else f"{type(exc).__name__}: {exc}"
+                return OperationResult(op, path, False, detail)
         try:
             node = self.graph.get(path)
         except KeyError as exc:
@@ -391,6 +409,8 @@ class RuntimeOperator:
             )
         try:
             value = self.graph.describe(path)
+            if self.hack and value.get("callable"):
+                value.update(self._source_of(path))
             return OperationResult(op, path, True, "inspected live path", True, value)
         except KeyError as exc:
             return OperationResult(op, path, False, str(exc))
@@ -574,6 +594,149 @@ class RuntimeOperator:
             + (f" (+{len(aliases)} imported references)" if aliases else ""),
             verified,
             {"overrides": overrides, "lifetime": lifetime},
+        )
+
+    def _source_of(self, path: str) -> dict[str, Any]:
+        """For the planner in hack mode: the source of a function, and whether it can
+        be replaced."""
+        try:
+            target = hack.find(self.graph, self.graph.get(path), self.written)
+            source = hack.read(target, self.written)
+        except hack.HackError as exc:
+            return {"replaceable": f"no: {exc}"}
+        found = {"replaceable": "yes", "source": source.text, "file": source.file}
+        if source.stale:
+            found["source_note"] = STALE
+        return found
+
+    def _replace(
+        self, group: InterventionGroup, path: str, operation: dict[str, Any]
+    ) -> OperationResult:
+        """Put model-written source in the place of a project function."""
+        if not self.hack:
+            raise hack.HackError(
+                "replacing a function needs SAMANTHA=hack; in this mode no code from the "
+                "model runs"
+            )
+        lifetime = str(operation.get("lifetime") or group.lifetime)
+        if lifetime == "one_shot":
+            raise hack.HackError("replace has no one_shot; use temporary or until_failure")
+        target = hack.find(self.graph, self.graph.get(path), self.written)
+        function, place, name = target.function, target.place, target.name
+        inside = function.__qualname__.replace(".", "/")
+        for known in (path, place.path, f"module:{function.__module__}::{inside}"):
+            if reason := self._protected(known):
+                raise hack.HackError(reason)
+        if reason := self.limited(place, operation):
+            raise hack.HackError(reason)
+        if not str(operation.get("source") or "").strip():
+            raise hack.HackError("source is empty; it must hold the whole new function")
+        old = hack.read(target, self.written)
+        text = hack.fitted(str(operation["source"]), old)
+        filename = f"<samantha {group.id} {function.__qualname__}>"
+
+        first = threading.Lock()
+
+        def put_back(why: str, wait: float) -> bool:
+            if not self.running.acquire(timeout=wait):
+                return False
+            try:
+                self._auto_revert(group.id, why)
+            finally:
+                self.running.release()
+            return True
+
+        def failed(error: BaseException) -> None:
+            """until_failure, in the host's thread: the old function is back before the
+            exception goes on, unless an operation runs at this moment."""
+            if not first.acquire(blocking=False):
+                return
+            why = f"{name} raised {type(error).__name__}"
+            if not put_back(why, 1):
+                threading.Thread(target=put_back, args=(why, -1), daemon=True).start()
+
+        until_failure = lifetime == "until_failure"
+        made = hack.build(target, old, text, filename, failed if until_failure else None)
+        limits = getattr(self.resident, "limits", None)
+        if limits is not None and limits.enforced:
+            sets = hack.new_stores(old.text, text, target.owner)
+            module = sys.modules.get(function.__module__)
+            if reason := limits.code_refusal(module, function.__qualname__, sets):
+                raise hack.HackError(reason)
+        changes = hack.diff(name, old, text)
+        shown = {"function": name, "diff": changes}
+        if not changes:
+            raise hack.HackError("this is the source that it already has")
+        if operation.get("effect") == "read":
+            detail = "preview only: the program still runs the old function"
+            return OperationResult("replace", place.path, True, detail, False, shown)
+
+        writes = [(place, target.raw, target.wrap(made))]
+        slots, left = {_slot(place)}, 0
+        aliases = [(node, function) for node in self._aliases_of(function, place)]
+        for node, value in [*aliases, *hack.places(self.graph, target)]:
+            if _slot(node) in slots:
+                continue
+            slots.add(_slot(node))
+            if self._protected(node.path) or self.limited(node, operation):
+                left += 1
+                continue
+            new: Any = made
+            if isinstance(value, types.MethodType):
+                new = types.MethodType(made, value.__self__)
+            elif value is target.raw:
+                new = target.wrap(made)
+            writes.append((node, value, new))
+        if lifetime in {"temporary", "until_failure"}:
+            # The whole group is one change; it ends as its most limited part does.
+            group.lifetime = lifetime
+        self.made.append(made)
+        self.written[id(made)] = hack.Source(text, filename, 1)
+        now_running = hack.running(function)
+        # The undo entries come first: the program can call the new function, and it
+        # can fail, before this loop is done.
+        group.undo.extend((node, value) for node, value, _ in writes)
+        for node, _, new in writes:
+            node.write(new)
+        verified = all(node.read() is new for node, _, new in writes)
+        observer = getattr(self.resident, "observer", None)
+        recent = observer.recent_snapshot(20) if observer else []
+        group.code.append(
+            {
+                "function": name,
+                "path": place.path,
+                "file": old.file,
+                "line": old.line,
+                "lifetime": lifetime,
+                "reason": str(operation.get("reason") or ""),
+                "evidence": {
+                    "request": group.intent,
+                    "recent_output": [item.get("text", "") for item in recent],
+                },
+                "old": old.text,
+                "new": text,
+                "diff": changes,
+            }
+        )
+        notes = [f"function replaced ({hack.size(changes)}, {lifetime})"]
+        if len(writes) > 1:
+            notes.append(f"in {len(writes) - 1} other place(s) too")
+        if left:
+            notes.append(f"{left} protected place(s) keep the old one")
+        if now_running:
+            notes.append("a call of it runs now, and that call ends with the old code")
+        if shadowing := self.graph.shadowing_instances(place):
+            notes.append(f"{len(shadowing)} instance(s) have a {place.key} of their own")
+        if old.stale:
+            notes.append(STALE)
+        if not verified:
+            notes.append("the new function did not persist")
+        logging.getLogger("samantha").info(
+            "replaced: %s, live (%s, %s); the journal has the diff",
+            name, hack.size(changes), lifetime,
+        )  # fmt: skip
+        return OperationResult(
+            "replace", place.path, verified, "; ".join(notes), verified, shown
         )
 
     def _aliases_of(self, original: Any, target: LiveNode) -> list[LiveNode]:

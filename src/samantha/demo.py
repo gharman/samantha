@@ -68,10 +68,10 @@ AUTONOMY = {
 }
 
 
-def settings(demo: str, wait: bool = False) -> dict[str, str]:
+def settings(demo: str, wait: bool = False, hack: bool = False) -> dict[str, str]:
     """The Samantha settings of a demo (the story tests use them too)."""
     values = {
-        "SAMANTHA": "act",
+        "SAMANTHA": "hack" if hack else "act",
         "SAMANTHA_AUTONOMY": "off" if wait else "goal",
         # A change that falls short gets another try within the demo (default 600 s).
         "SAMANTHA_AUTONOMY_DWELL": "90",
@@ -111,6 +111,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Samantha changes nothing by herself; talk to her with `samantha` in a "
         "second terminal",
+    )
+    parser.add_argument(
+        "--hack",
+        action="store_true",
+        help="SAMANTHA=hack: Samantha can also replace the demo's functions with code "
+        "that the model writes",
     )
     args = parser.parse_args(argv)
     script, modules = DEMOS[args.demo]
@@ -155,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
             child["SAMANTHA_STATE_DIR"] = str(here / config.state_dir)
         print(f"The demo runs in {folder}", flush=True)
     os.chdir(folder)
-    for key, value in settings(args.demo, args.wait).items():
+    for key, value in settings(args.demo, args.wait, args.hack).items():
         if key in ("SAMANTHA", "SAMANTHA_AUTONOMY"):
             child[key] = value
         else:

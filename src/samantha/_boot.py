@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .act import ACTING, acts
 from .cognition.llm import PROVIDERS, provider_of
 from .identity import discover_project
 from .state import Journal, save_json, state_root
@@ -144,7 +145,7 @@ class Config:
             warnings=warnings,
         )
         values.update({k: v for k, v in overrides.items() if v is not None})
-        if values["mode"] not in {"off", "observe", "advise", "act"}:
+        if values["mode"] not in {"off", "observe", "advise"} | ACTING:
             values["mode"] = "advise"
         if values["autonomy"] not in {"off", "goal"}:
             warnings.append(
@@ -182,10 +183,11 @@ class Config:
                     )
                     values[key] = None
             if values[key] and not (
-                values["mode"] == "act" and values["autonomy"] == "goal"
+                values["mode"] in ACTING and values["autonomy"] == "goal"
             ):
                 warnings.append(
-                    f"{name} needs SAMANTHA=act and SAMANTHA_AUTONOMY=goal; ignoring it"
+                    f"{name} needs SAMANTHA=act (or hack) and SAMANTHA_AUTONOMY=goal; "
+                    "ignoring it"
                 )
                 values[key] = None
         return cls(**values)
@@ -436,7 +438,7 @@ def arm(
 
         for name, exposure in list(_exposures.items()):
             _resident.ledger.register(name, exposure.bounds)
-    if not config.can_think and config.mode in {"advise", "act"}:
+    if not config.can_think and config.mode in {"advise"} | ACTING:
         LOG.info("cognition dormant: %s", config.model_problem or "no API key")
     LOG.info(
         "resident armed · mode=%s · pid=%s · project=%s",
@@ -444,6 +446,11 @@ def arm(
         os.getpid(),
         key,
     )
+    if config.mode == "hack":
+        LOG.info(
+            "hack mode: she can replace this project's functions with code that the "
+            "model writes, and that code runs in this process · undo: revert all"
+        )
     LOG.info("memory: %s", state)
     journal.write(
         "observation", source="boot", payload={"mode": config.mode, "project": key}
@@ -510,7 +517,7 @@ def arm(
                 goal_status,
                 len(inventory["directives"]),
             )
-            if config.mode == "act":
+            if acts(config):
                 for line in limits.report():
                     LOG.info(line)
                 unread = set(inventory["truncated"]) - set(inventory["files"])
@@ -555,7 +562,7 @@ def _start_runtime(current: Resident) -> None:
         from .cognition.llm import connect
         from .sentinels import Sentinels
 
-        autonomous = current.config.mode == "act" and current.config.autonomy == "goal"
+        autonomous = acts(current.config) and current.config.autonomy == "goal"
         # An unmet target keeps waking cognition, so a nudge that fell short (or a
         # turn that failed) gets another act turn after the dwell.
         dwell = float(getattr(current.config, "autonomy_dwell", DEFAULT_AUTONOMY_DWELL))
@@ -588,9 +595,9 @@ def _start_runtime(current: Resident) -> None:
                 slack,
                 float(getattr(current.config, "trigger_dwell", DEFAULT_TRIGGER_DWELL)),
             )
-        if current.config.can_think and current.config.mode in {"advise", "act"}:
+        if current.config.can_think and current.config.mode in {"advise"} | ACTING:
             current.cognition = Cognition(current, connect(current.config))
-            if current.config.mode == "act":
+            if acts(current.config):
                 from .act.controller import ActController
 
                 current.actuator = ActController(current, current.cognition.llm)
