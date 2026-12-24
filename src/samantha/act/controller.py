@@ -341,11 +341,13 @@ class ActController:
         converse = getattr(self.llm, "chat", None)
         if not converse:
             return planned_reply
+        before, after = self._activity_around(group)
         context = {
             "operator_request": operator_text,
             "planned_reply_before_tools": planned_reply,
             "verified_tool_results": [result.as_dict() for result in group.results],
-            "recent_process_activity_after_tools": self._recent_activity(),
+            "process_output_before_change": before,
+            "process_output_after_change": after,
             "recent_chat": self._recent_chat(),
             "project_theory": self._project_theory(),
             "verification_rule": (
@@ -358,10 +360,15 @@ class ActController:
                 "role": "user",
                 "content": (
                     "Answer the operator's request now, using the verified tool results and "
-                    "new process output below. Do not promise a future retrieval that already "
-                    "ran. If a callable printed its result and returned null, use the captured "
-                    "process output. State clearly what the result establishes and what remains "
-                    "unknown. Never claim an unverified action.\n" + json.dumps(context)
+                    "the process output below. Do not promise a future retrieval that already "
+                    "ran. If a callable printed its result and returned null, use "
+                    "process_output_after_change. Lines in process_output_before_change "
+                    "describe the program before the change. Do not report them as an effect. "
+                    "If process_output_after_change is empty or too short to show an effect, "
+                    "say so. A rate or average that the program computes over a time window "
+                    "can still include the time before the change. State clearly what the "
+                    "result establishes and what remains unknown. Never claim an unverified "
+                    "action.\n" + json.dumps(context)
                 ),
             }
         ]
@@ -399,6 +406,16 @@ class ActController:
         if observer and hasattr(observer, "recent_snapshot"):
             return observer.recent_snapshot()
         return []
+
+    def _activity_around(
+        self, group: InterventionGroup
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Program output before and after a group's operations ran."""
+        observer = getattr(self.resident, "observer", None)
+        if group.output_position is None or not hasattr(observer, "since"):
+            return [], []
+        position = group.output_position
+        return observer.until(position), observer.since(position)
 
     def _recent_chat(self, limit: int = 30) -> list[dict[str, Any]]:
         return self.resident.journal.recent(limit, "chat")
