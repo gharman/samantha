@@ -1599,3 +1599,16 @@ def test_output_during_the_graph_refresh_counts_as_before_the_change(
     )
     assert module.config["count"] == 2
     assert current.observer.since(group.output_position) == []
+
+
+def test_an_intercepted_function_stays_on_the_map(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    module = runtime_module(tmp_path, monkeypatch)
+    operator = RuntimeOperator(resident(tmp_path))
+    path = "module:runtime_demo::generate"
+    for topic in ("puppies", "kittens"):
+        operation = {"op": "intercept", "path": path, "kwargs": {"topic": topic}}
+        assert operator.execute("change it", [operation], "process").results[0].ok
+    assert module.generate("anything") == "puppies"  # the inner interceptor is last
+    assert operator.graph.refresh().describe(path)["callable"]
