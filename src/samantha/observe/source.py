@@ -58,7 +58,8 @@ def read_source(path: Path, root: Path, budget: int = 180_000) -> dict[str, Any]
             "outline": _outline(included),
             "help_strings": _help_strings(included),
         }
-        result["directives"].extend(DIRECTIVE.findall(included))
+        # From the whole file: a limit must not get lost at the source budget.
+        result["directives"].extend(DIRECTIVE.findall(text))
         result["notes"].extend(NOTES.findall(included))
         if len(included) < len(text):
             result["truncated"].append(relative)

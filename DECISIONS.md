@@ -82,6 +82,20 @@ ledger now records only protected paths and declared knobs. `samantha.expose()`
 declarations are offered to the act planner as bounds-checked `exposed:` paths, and
 `samantha.silence()` pauses sentinel wakes.
 
+## Limits by object, not by path
+
+A `# daemon:` range or hands-off name is resolved to the objects that it names in
+the current live graph, and an operation is checked against those objects. One value
+has many paths (a frame local, a module global, an attribute of another object), and
+the graph keeps whichever it reaches first, so a check on the path text could be
+passed by accident. The parser reads whole statements only: a directive that it does
+not understand is listed at startup as not enforced, because a limit that looks
+enforced and is not would be worse than none.
+
+`revert all` runs outside the turn lock. It is the operator's stop button, and a
+planning turn can hold that lock for minutes. A counter tells such a turn that
+everything was reverted, so its plan is dropped.
+
 ## Owning-thread calls without host hooks
 
 Thread-affine objects reject calls from the chat thread. Rather than require a host

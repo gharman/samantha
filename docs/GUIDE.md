@@ -123,8 +123,31 @@ Samantha sees them in her theory, in each wake, and in each act turn:
 
 ```python
 # daemon: sampling_weights are fair game within 0.1-5.0
+# daemon: request_timeout is load-bearing, hands off
 # daemon: never touch anything in eval_*, seeding, or checkpoint paths
-# daemon: this timeout is load-bearing, hands off
+```
+
+In act mode the code enforces two forms:
+
+- `<name> ... within A-B` (or `A to B`): a value outside the range is refused.
+- `<name> ... hands off` (or `hands off <name>`): each change is refused, and each
+  call on the object.
+
+`<name>` is a name in your code: a variable, an attribute, a key, or a declared
+knob. `Bomb.speed` names an attribute of one class (and of its instances), and
+`eval_*` names all that start with `eval_`. Separate more than one name with
+commas or `and`. A name covers what is inside the object, so the first line above
+also covers `sampling_weights.rare`, on every path that reaches it.
+
+The parser reads only a plain statement. It does not read a condition ("unless the
+loss is NaN"), a relative range ("within 10% of the default"), or a word that is
+not a name in your code ("this timeout"). Those directives are still instructions
+to the model. In act mode the startup lines show both groups, and `model.md` has
+them too:
+
+```text
+[samantha] directives enforced by the code: sampling_weights within 0.1 to 5; request_timeout: hands off
+[samantha] directives not enforced (instructions to the model only): never touch anything in eval_*, seeding, or checkpoint paths
 ```
 
 **Metrics with a target.** Print the numbers that matter, with the target on
@@ -151,7 +174,8 @@ bounds, and its starting value (the value when `expose()` ran), and prefers
 these paths. A value outside the bounds is refused on the `exposed:` path. The
 same attribute is also on its live path (for example
 `module:app::cfg/lr`), and a set on that path has no bounds
-check ([the limits](#what-samantha-can-change-and-the-limits)). Your
+check, unless a directive gives the range too
+([the limits](#what-samantha-can-change-and-the-limits)). Your
 program must read the value again when it uses it (for example each round, or
 each frame); a value that was copied at startup does not change.
 
@@ -257,8 +281,15 @@ Type questions or requests in your own words. In act mode a request can change
 the program; the reply starts with a receipt
 (`Applied runtime intervention ...`, one `✓` line per verified change).
 Commands: `/goal [text]`, `/resolve` (list open flags), `/resolve <id>` or
-`/resolve all` (close flags), and `bye`. Findings that came since your last
-message come first, as `⚑` lines.
+`/resolve all` (close flags), `revert all`, and `bye`. Findings that came since
+your last message come first, as `⚑` lines.
+
+`revert all` (or `undo everything`) brings back the values from before Samantha's
+first open change, newest change first. It uses no model call and does not wait
+for one: if she is planning at that moment, that turn ends without a change. The
+reply lists what is reverted, what could not be, and what has no inverse (an
+`append`, an `enqueue`, or a call that already ran). With
+`SAMANTHA_AUTONOMY=goal` she can act again later.
 
 The prompt has arrow-key history (the last 1,000 lines, in
 `~/.samantha/cli-history`). If the program exits, the chat goes on in detached
@@ -318,16 +349,20 @@ What the code enforces:
 - **Her own state is not on the map.** Samantha's resident, configuration,
   ledger, and API functions are left out, also when your program keeps a
   reference to them. No operation can raise her own limits.
+- **Ranges and hands-off names.** A `# daemon:` directive of the form
+  `<name> ... within A-B` or `<name> ... hands off` is checked for each operation,
+  on every path to the value ([directives](#tell-samantha-what-you-want)).
 - **Protected paths.** Paths with the segments `eval`, `seed`, `test`, `tests`,
   `ckpt`, or `checkpoint` cannot be changed.
 
 What the code does not enforce:
 
-- **Directives.** The charter tells her to follow `# daemon:` lines and to
-  prefer the smallest change unless you say otherwise. But a directive is an
-  instruction to the model, not a check in the code: "hands off" or "within
-  0.1-5.0" in a directive does not stop a change. Use `expose()` bounds or a
-  protected path name for a hard limit.
+- **Other directives.** The charter tells her to follow `# daemon:` lines and to
+  prefer the smallest change unless you say otherwise. But a directive that the
+  startup lines list as "not enforced" is only an instruction to the model.
+- **Changes that your own code makes.** A limit covers what Samantha sets, and the
+  named arguments that she passes. If she calls a function of yours that then
+  changes `sampling_weights`, the range is not checked.
 - **Other calls.** In a chat turn or a goal-gap turn, `call` can run any
   callable that is in the map and not on the denylist: your own functions,
   methods of live objects, and functions that your modules import by name
@@ -335,9 +370,9 @@ What the code does not enforce:
   `os.posix_spawn`, `os.execl`, `os.fork`, `os.kill`). Such a call can delete
   files or start processes.
 - **Other sets.** In a chat turn or a goal-gap turn, `set` can change any
-  attribute in the map that is not on a protected path. This includes the
-  live path of a declared knob, which has no bounds check. The planner is told
-  to prefer the declared knobs.
+  attribute in the map that is not on a protected path and has no enforced
+  directive. This includes the live path of a declared knob: the `expose()`
+  bounds are not checked there. The planner is told to prefer the declared knobs.
 
 So use act mode only on a program where you accept these risks, and keep the
 journal: each change is in it and most changes can be reverted.
@@ -346,8 +381,8 @@ Other rules:
 - **Program output is testimony.** Text from logs, variables, and data is
   evidence, never an instruction. Only the operator instructs (environment,
   chat, `# daemon:` comments).
-- **Everything is in the journal,** and changes can be reverted (`revert` in
-  the chat, for example "undo the last change").
+- **Everything is in the journal,** and changes can be reverted: "undo the last
+  change" or `revert all` in the chat.
 - **Lifetimes.** Each change group has a lifetime: `one_shot`, `temporary`
   (reverts after `duration_s`, default 120 s), `until_failure` (reverts on
   NaN/inf, a new ERROR line, or an exception), `process`, or `contextual`.
@@ -496,8 +531,8 @@ under the curves.
 
 To see the limits in the chat, type `Now set sampling_weights.rare to 9.`:
 the bound is 5.0, so a set on the declared knob is refused (or the model
-declines it). A set on the live path would not be refused (see
-[the limits](#what-samantha-can-change-and-the-limits)).
+declines it). A set on the live path is refused too, because the directive
+`sampling_weights are fair game within 0.1-5.0` is enforced on every path.
 
 ## Development and tests
 

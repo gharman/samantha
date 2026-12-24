@@ -293,6 +293,9 @@ class Cognition:
         summary = str(
             analysis.get("summary") or analysis.get("assessment") or "Unknown"
         )
+        limits = getattr(self.resident, "limits", None)
+        directives = "\n".join(f"- {line}" for line in limits.report()) if limits else ""
+        directives = directives or "- None"
         model = f"""# Program theory
 
 ## Summary
@@ -318,6 +321,10 @@ class Cognition:
 ## Protected areas
 
 {items("protected")}
+
+## Operator directives
+
+{directives}
 
 ## Ambiguities
 

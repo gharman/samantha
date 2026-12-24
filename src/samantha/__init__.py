@@ -26,6 +26,9 @@ class Exposure:
     # The value when the knob was declared (None for a setter-only knob). Slack
     # lines (SAMANTHA_AUTONOMY_SLACK) move a knob back toward it, never past it.
     start: Any = None
+    # (obj, attr), so that a '# daemon:' limit on the attribute also covers the knob,
+    # and the other way around. None for a setter-only knob.
+    target: tuple[Any, str] | None = None
 
 
 def expose(
@@ -58,7 +61,8 @@ def expose(
         start = get()
     except Exception:  # a broken getter must not stop the declaration
         start = None
-    _exposures[name] = Exposure(name, get, set_value, bounds, kind, start)
+    target = None if setter is not None else (obj, attr)
+    _exposures[name] = Exposure(name, get, set_value, bounds, kind, start, target)
     if current := resident():
         current.ledger.register(name, bounds)
 

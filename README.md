@@ -76,9 +76,10 @@ print(f"fidelity: {fidelity:.3f} (target 0.95)")  # a metric with a target
 
 That is all the instrumentation she needs. She finds what to change herself,
 by introspection of the running program: modules, frames, globals, objects.
-The `# daemon:` comments tell her what is allowed and what to leave alone.
-They are instructions to the model; the code does not enforce them. To give
-her a declared knob with bounds, add
+The `# daemon:` comments tell her what is allowed and what to leave alone. The
+code enforces two forms, `<name> ... within A-B` and `<name> ... hands off`; the
+others are instructions to the model, and in act mode the startup lines list
+which is which. To give her a declared knob with bounds, add
 `samantha.expose("rare_weight", obj=weights, attr="rare", bounds=(0.1, 5.0))`.
 The code checks the bounds when she changes the knob through `exposed:rare_weight`;
 a write to `weights.rare` through another path is not checked.
@@ -88,7 +89,8 @@ Samantha sends your project's source, its output, and live values to the
 model API. By default Samantha only gives advice. `SAMANTHA=act` lets her
 change the program, and `SAMANTHA_AUTONOMY=goal` lets her do it without being
 asked. In act mode she can set any attribute and call any function that she
-can reach in the live program, not only the declared knobs. Read
+can reach in the live program, not only the declared knobs. Type `revert all`
+in the chat to undo all her changes. Read
 [what she can change, and the limits](docs/GUIDE.md#what-samantha-can-change-and-the-limits)
 before you use act mode on a program that matters. The
 [guide](docs/GUIDE.md) has the details: settings, chat, limits, and the demos.

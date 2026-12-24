@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any
 
+from .directives import _slot
 from .introspect import LiveNode, RuntimeGraph, _preview
 from .onthread import owner_thread, run_on_thread
 
@@ -49,6 +50,8 @@ class InterventionGroup:
     results: list[OperationResult] = field(default_factory=list)
     undo: list[tuple[LiveNode, Any]] = field(default_factory=list)
     rewrites: list[str] = field(default_factory=list)
+    # Write operations with no inverse (append, enqueue, a call): "op path".
+    permanent: list[str] = field(default_factory=list)
     status: str = "active"
     expires_at: float | None = None
     # Observer.position() just before the first operation ran: it splits the program
@@ -79,6 +82,8 @@ class RuntimeOperator:
         self.graph = RuntimeGraph(resident.root)
         self.groups: dict[str, InterventionGroup] = {}
         self._locks: dict[str, threading.Lock] = {}
+        # One group runs, or everything is reverted, at a time.
+        self.running = threading.RLock()
 
     def inventory(
         self, query: str | None = None, limit: int = 500
@@ -109,6 +114,12 @@ class RuntimeOperator:
         operations: list[dict[str, Any]],
         lifetime: str = "contextual",
     ) -> InterventionGroup:
+        with self.running:
+            return self._execute(intent, operations, lifetime)
+
+    def _execute(
+        self, intent: str, operations: list[dict[str, Any]], lifetime: str
+    ) -> InterventionGroup:
         self.graph.refresh()
         group = InterventionGroup(uuid.uuid4().hex[:10], intent, lifetime)
         self.groups[group.id] = group
@@ -119,6 +130,8 @@ class RuntimeOperator:
         for operation in operations:
             result = self._execute_one(group, operation)
             group.results.append(result)
+            if result.ok and _has_no_inverse(operation):
+                group.permanent.append(f"{result.op} {result.path}")
         if not any(result.ok for result in group.results):
             group.status = "failed"
         elif lifetime == "temporary" and (group.undo or group.rewrites):
@@ -183,22 +196,82 @@ class RuntimeOperator:
         group = self.groups.get(group_id)
         if not group or group.status == "reverted":
             return False
-        ok = True
-        for node, old in reversed(group.undo):
-            try:
-                node.write(old)
-                ok = ok and (node.read() is old or node.read() == old)
-            except Exception:
-                ok = False
-        observer = getattr(self.resident, "observer", None)
-        for rule_id in group.rewrites:
-            if observer and hasattr(observer, "remove_output_rewrite"):
-                observer.remove_output_rewrite(rule_id)
-        group.status = "reverted" if ok else "revert_failed"
+        ok = not self._undo(group)
         self.resident.journal.write(
             "revert", intervention_id=group.id, reason=reason, verified=ok
         )
         return ok
+
+    def revert_all(
+        self, reason: str = "operator request", but: InterventionGroup | None = None
+    ) -> dict[str, list[str]]:
+        """Revert every open change group, newest first, as one journal entry.
+
+        "reverted" has the changes that are undone, "failed" what is still changed,
+        and "permanent" the operations of this session that have no inverse."""
+        reverted, failed, ids = [], [], []
+        with self.running:
+            for group in reversed(list(self.groups.values())):
+                if group is but or group.status not in {"active", "revert_failed"}:
+                    continue
+                if not (group.undo or group.rewrites):
+                    continue
+                problems = self._undo(group)
+                ids.append(group.id)
+                failed += problems
+                if not problems:
+                    reverted += group.summary()["changes"]
+            permanent = [
+                change
+                for group in self.groups.values()
+                if group is not but
+                for change in group.permanent
+            ]
+            self.resident.journal.write(
+                "revert",
+                intervention_id="all",
+                groups=ids,
+                reason=reason,
+                verified=not failed,
+                reverted=reverted,
+                failed=failed,
+                permanent=permanent,
+            )
+        return {"reverted": reverted, "failed": failed, "permanent": permanent}
+
+    def _undo(self, group: InterventionGroup) -> list[str]:
+        """Write a group's old values back; returns what could not be restored."""
+        failed = []
+        for node, old in reversed(group.undo):
+            try:
+                node.write(old)
+                if not (node.read() is old or node.read() == old):
+                    failed.append(f"{node.path}: the old value did not persist")
+            except Exception as exc:
+                failed.append(f"{node.path}: {type(exc).__name__}: {exc}")
+            else:
+                self._inherit(group, node, old)
+        observer = getattr(self.resident, "observer", None)
+        for rule_id in group.rewrites:
+            if observer and hasattr(observer, "remove_output_rewrite"):
+                observer.remove_output_rewrite(rule_id)
+        group.status = "revert_failed" if failed else "reverted"
+        return failed
+
+    def _inherit(self, group: InterventionGroup, node: LiveNode, old: Any) -> None:
+        """Give this group's old value to the next open change of the same place.
+
+        That change recorded the value that this group had set. Reverting it later
+        would bring this group's value back instead of the one before both."""
+        groups = list(self.groups.values())
+        slot = _slot(node)
+        for later in groups[groups.index(group) + 1 :]:
+            if later.status != "active" or slot is None:
+                continue
+            for index, (other, _) in enumerate(later.undo):
+                if _slot(other) == slot:
+                    later.undo[index] = (other, old)
+                    return
 
     def _execute_one(
         self, group: InterventionGroup, operation: dict[str, Any]
@@ -236,6 +309,8 @@ class RuntimeOperator:
                 op, path, False, "path has a conflicting intervention"
             )
         try:
+            if reason := self.limited(node, operation):
+                return OperationResult(op, path, False, reason)
             return self._mutate(group, node, operation)
         except Exception as exc:
             return OperationResult(op, path, False, f"{type(exc).__name__}: {exc}")
@@ -245,6 +320,15 @@ class RuntimeOperator:
     def _revert_operation(
         self, group: InterventionGroup, target: str
     ) -> OperationResult:
+        if target == "all":
+            done = self.revert_all(but=group)
+            ok = not done["failed"]
+            detail = f"reverted {len(done['reverted'])} change(s)"
+            if done["failed"]:
+                detail += f"; could not revert {'; '.join(done['failed'])}"
+            if done["permanent"]:
+                detail += f"; no inverse: {'; '.join(done['permanent'])}"
+            return OperationResult("revert", target, ok, detail, ok)
         candidates = [item for item in self.revertible() if item is not group]
         if target in {"", "last"}:
             chosen = candidates[-1] if candidates else None
@@ -504,6 +588,19 @@ class RuntimeOperator:
                 return f"path is protected (matched {hit!r} via /{pattern.pattern}/)"
         return None
 
+    def limited(self, node: LiveNode, operation: dict[str, Any]) -> str | None:
+        """Why a '# daemon:' range or hands-off directive refuses this operation."""
+        limits = getattr(self.resident, "limits", None)
+        if limits is None or not limits.enforced:
+            return None
+        # {"$ref": path} can stand for a number: check what it resolves to.
+        resolved = operation | {
+            key: self._resolve_refs(operation[key])
+            for key in ("value", "kwargs")
+            if operation.get(key) is not None
+        }
+        return limits.refusal(self.graph.nodes, node, str(operation["op"]), resolved)
+
     def _callable_allowed(self, target: Any) -> bool:
         if any(
             target is barred
@@ -541,6 +638,13 @@ class RuntimeOperator:
         if isinstance(value, list):
             return [self._resolve_refs(item) for item in value]
         return value
+
+
+def _has_no_inverse(operation: dict[str, Any]) -> bool:
+    op = operation.get("op")
+    return op in {"append", "enqueue"} or (
+        op == "call" and operation.get("effect") != "read"
+    )
 
 
 HOST_AWAIT_TIMEOUT = 120.0
