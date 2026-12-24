@@ -10,7 +10,8 @@ https://github.com/user-attachments/assets/73e1d723-f010-4db4-83a6-97fa0350d9fe
 
 ## Install
 
-You need Python 3.12, 3.13, or 3.14 on macOS or Linux, and an OpenAI API key.
+You need Python 3.12, 3.13, or 3.14 on macOS or Linux, and a model: an OpenAI API
+key, an Anthropic API key, or a local model server (Ollama, LM Studio, vLLM).
 
 ```console
 git clone https://github.com/gharman/samantha.git
@@ -21,8 +22,17 @@ python -m pip install -e ".[demos]"
 cp .env.example .env
 ```
 
-Open `.env` and put your key after `OPENAI_API_KEY=`. An environment variable
-also works (`export OPENAI_API_KEY=sk-...`), and it wins over `.env`.
+Open `.env` and set one of these:
+
+- OpenAI: put your key after `OPENAI_API_KEY=`.
+- Anthropic: put your key after `ANTHROPIC_API_KEY=`.
+- A local model: set `SAMANTHA_PROVIDER=local` and `SAMANTHA_MODEL=<name>`, for
+  Ollama a name from `ollama list`. For another server, set `SAMANTHA_BASE_URL`
+  too. [Read this first](docs/GUIDE.md#model-providers): small models do not work well.
+
+An environment variable also works (`export OPENAI_API_KEY=sk-...`), and it wins
+over `.env`. If both keys are set, choose one with `SAMANTHA_PROVIDER=openai` or
+`SAMANTHA_PROVIDER=anthropic`.
 
 The demos use pygame-ce (LGPL-2.1), installed separately with the `demos` extra.
 
@@ -84,7 +94,8 @@ which is which. To give her a declared knob with bounds, add
 The code checks the bounds when she changes the knob through `exposed:rare_weight`;
 a write to `weights.rare` through another path is not checked.
 
-Put `OPENAI_API_KEY` in a `.env` in your project folder, or in the environment.
+Put `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in a `.env` in your project folder, or
+in the environment.
 Samantha sends your project's source, its output, and live values to the
 model API. By default Samantha only gives advice. `SAMANTHA=act` lets her
 change the program, and `SAMANTHA_AUTONOMY=goal` lets her do it without being

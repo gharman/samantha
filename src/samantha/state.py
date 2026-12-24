@@ -14,7 +14,8 @@ from typing import Any
 
 _REDACTIONS = (
     re.compile(r"(?i)(api[_-]?key|token|secret|passw(or)?d)\s*[:=]\s*\S+"),
-    re.compile(r"sk-[A-Za-z0-9]{8,}"),
+    # OpenAI and Anthropic keys: sk-..., sk-proj-..., sk-ant-...
+    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"Bearer\s+\S+", re.I),
 )

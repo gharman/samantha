@@ -34,7 +34,9 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scripted import LABEL, format_name, message, scripted_env, serve  # noqa: E402
+from scripted import (  # noqa: E402
+    LABEL, PROVIDERS, format_name, message, scripted_env, serve,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLE = REPO / "examples" / "training-run"
@@ -250,8 +252,10 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--self-test", action="store_true", help="check the scripted model and exit")
     p.add_argument("--live", action="store_true",
-                   help="the real model: OPENAI_API_KEY and SAMANTHA_BASE_URL from the "
+                   help="the real model: the provider, key, and model from the "
                         "environment (default: the scripted model)")
+    p.add_argument("--provider", choices=PROVIDERS, default="openai",
+                   help="the protocol of the scripted model (default openai)")
     p.add_argument("--wait", action="store_true",
                    help="SAMANTHA_AUTONOMY=off, and type the chat lines (--say)")
     p.add_argument("--round-seconds", type=float, default=0.3,
@@ -274,9 +278,10 @@ def main(argv: list[str] | None = None) -> int:
                PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
     server = None
     if not args.live:
-        server = serve(respond)
+        server = serve(respond, args.provider)
         env.update(scripted_env(server))
-    print(f"model: {'real (live)' if args.live else 'scripted'}; output in {out}", flush=True)
+    model = "real (live)" if args.live else f"scripted, {args.provider} protocol"
+    print(f"model: {model}; output in {out}", flush=True)
     host = subprocess.Popen(
         [sys.executable, "distill/train.py", "--rounds", "400", "--out", str(out),
          "--round-seconds", str(args.round_seconds)],
@@ -325,6 +330,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"fidelity/rare: {before:.3f} before round {at}, best {best:.3f} after", flush=True)
         if not args.live:
             checks["fidelity/rare passed 0.9 after the change"] = best >= 0.9
+    if server:
+        checks["the scripted model refused no request"] = not server.refused
+        print("\n".join(f"refused: {reason}" for reason in server.refused), flush=True)
     for name, ok in checks.items():
         print(f"{'PASS' if ok else 'FAIL'}: {name}", flush=True)
     print(f"plot: {out / 'curves.png'}", flush=True)

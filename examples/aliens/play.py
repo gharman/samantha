@@ -124,7 +124,7 @@ def samantha_status() -> tuple[str, str]:
         return "error", "is off (SAMANTHA=off, or she could not start: see the terminal)."
     cog = getattr(current, "cognition", None)
     if cog is None:
-        return "error", "is off: no OpenAI key (see README.md)."
+        return "error", "is off: no model key (see README.md)."
     if cog.provider_ready is False:
         return "error", "is off: the model check failed (see the terminal)."
     if cog.provider_ready is None:

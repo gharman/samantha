@@ -62,14 +62,15 @@ class SmallHost:
     """A program in its own project folder. Use it as a context manager."""
 
     def __init__(self, folder: Path, source: str, respond: Callable | None = None,
-                 python: str = sys.executable, **env: str) -> None:  # fmt: skip
+                 python: str = sys.executable, provider: str = "openai",
+                 **env: str) -> None:  # fmt: skip
         self.folder = folder / "project"
         self.folder.mkdir(parents=True)
         (self.folder / "pyproject.toml").touch()
         (self.folder / "app.py").write_text(source)
         # A short path: "<pid>.sock" must fit the limit for Unix sockets.
         self.runtime = Path(tempfile.mkdtemp(prefix="sam-"))
-        self.server = serve(respond) if respond else None
+        self.server = serve(respond, provider) if respond else None
         self.env = {
             k: v
             for k, v in os.environ.items()

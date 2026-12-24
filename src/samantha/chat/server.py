@@ -82,6 +82,7 @@ class ChatServer:
                 project=self.resident.key,
                 pid=os.getpid(),
                 root=str(self.resident.root),
+                provider=getattr(self.resident.config, "provider", None),
                 model=self.resident.config.model,
             )
         )
@@ -152,7 +153,8 @@ class ChatServer:
                 "conversation; set SAMANTHA=advise (or act) and restart the host."
             )
         else:
-            reply = "Cognition is dormant; configure OPENAI_API_KEY in .env."
+            problem = getattr(self.resident.config, "model_problem", None)
+            reply = "Cognition is dormant: " + (problem or "see the terminal") + "."
         return {"ok": True, "mode": self.resident.config.mode, "reply": reply}
 
     def _revert_all(self) -> dict[str, Any]:
