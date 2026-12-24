@@ -12,7 +12,7 @@ makes the game easier again at most every 10 s. It prints "too easy" after 30 s
 of play with no hit (SAMANTHA_AUTONOMY_SLACK): she makes the game a notch harder,
 never harder than at the start.
 Add --wait to make her wait for you: then talk to her with `samantha` in a
-second terminal. The OpenAI key comes from .env in this directory or from the
+second terminal. The model key comes from .env in this directory or from the
 environment (the environment wins). See README.md.
 """
 
@@ -77,10 +77,11 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["SAMANTHA"] = "off"
     from samantha._boot import Config
 
-    if not Config.resolve(_dotenv_start=ROOT).api_key:
-        print("No OpenAI API key. Put it in .env in this directory:")
-        print("  cp .env.example .env      # then edit .env: OPENAI_API_KEY=sk-...")
-        print("or set it for this shell:  export OPENAI_API_KEY=sk-...")
+    config = Config.resolve(_dotenv_start=ROOT)
+    if not config.can_think:
+        print(f"No model for Samantha: {config.model_problem}.")
+        print("Settings go in .env in this directory, or in the environment:")
+        print("  cp .env.example .env      # then edit .env")
         return 2
     for key, value in settings(args.demo, args.wait).items():
         if key in ("SAMANTHA", "SAMANTHA_AUTONOMY"):

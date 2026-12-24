@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .cognition.llm import PROVIDERS, provider_of
 from .identity import discover_project
 from .state import Journal, save_json, state_root
 
@@ -36,9 +37,12 @@ _resident: Resident | None = None
 class Config:
     mode: str = "advise"
     goal: str | None = None
-    model: str = "gpt-5.6-terra"
-    base_url: str = "https://api.openai.com"
+    provider: str = "openai"
+    model: str = PROVIDERS["openai"].model or ""
+    base_url: str = PROVIDERS["openai"].base_url
     api_key: str | None = None
+    # Why there is no model to talk to; None when there is one.
+    model_problem: str | None = None
     state_dir: str | None = None
     max_wakes_per_hour: int = 0
     token_budget_per_day: int = 0
@@ -65,6 +69,13 @@ class Config:
     log_level: str = "INFO"
     warnings: list[str] = field(default_factory=list)
 
+    @property
+    def can_think(self) -> bool:
+        """There is a model to talk to (a local server needs no key)."""
+        return not self.model_problem and bool(
+            self.api_key or self.provider == "local"
+        )
+
     @classmethod
     def resolve(cls, **overrides: object) -> "Config":
         dotenv_start = overrides.pop("_dotenv_start", None)
@@ -84,9 +95,7 @@ class Config:
         values = dict(
             mode=env("SAMANTHA", "advise"),
             goal=env("SAMANTHA_GOAL"),
-            model=env("SAMANTHA_MODEL", "gpt-5.6-terra"),
-            base_url=env("SAMANTHA_BASE_URL", "https://api.openai.com"),
-            api_key=env("OPENAI_API_KEY"),
+            **_model_settings(env, overrides.get("provider")),
             state_dir=env("SAMANTHA_STATE_DIR"),
             max_wakes_per_hour=number("SAMANTHA_MAX_WAKES_PER_HOUR", int),
             token_budget_per_day=number("SAMANTHA_TOKEN_BUDGET_PER_DAY", int),
@@ -166,6 +175,63 @@ class Config:
         return cls(**values)
 
 
+def _model_settings(
+    env: Callable[[str], str | None], provider: object = None
+) -> dict[str, Any]:
+    """The provider and its model, address, and key. The provider is the one that
+    SAMANTHA_PROVIDER names, else the one whose key is set. When that is not clear,
+    model_problem says so, and no key goes anywhere."""
+
+    def setting(key: str) -> str:
+        return (env(key) or "").strip()
+
+    keys = {name: setting(entry.key) for name, entry in PROVIDERS.items()}
+    named = str(provider or setting("SAMANTHA_PROVIDER")).lower()
+    address = setting("SAMANTHA_BASE_URL")
+    model = setting("SAMANTHA_MODEL")
+    found = [name for name in ("openai", "anthropic") if keys[name]]
+    problem = None
+    if named and named not in PROVIDERS:
+        problem = f"SAMANTHA_PROVIDER={named!r} is not one of {', '.join(PROVIDERS)}"
+    elif not named and len(found) > 1:
+        problem = (
+            "OPENAI_API_KEY and ANTHROPIC_API_KEY are both set; choose one with "
+            "SAMANTHA_PROVIDER=openai or SAMANTHA_PROVIDER=anthropic"
+        )
+    elif not named and not found:
+        problem = (
+            "set OPENAI_API_KEY or ANTHROPIC_API_KEY, or SAMANTHA_PROVIDER=local "
+            "for a model on this machine"
+        )
+    elif not named and address and found != ["openai"]:
+        # SAMANTHA_BASE_URL alone has always meant a server that takes the OpenAI
+        # key, so another provider's key must not follow it.
+        problem = "SAMANTHA_BASE_URL is set; name its provider with SAMANTHA_PROVIDER"
+    chosen = "openai" if problem else named or found[0]
+    entry = PROVIDERS[chosen]
+    if not problem:
+        owner = provider_of(address)
+        if chosen != "local" and not keys[chosen]:
+            problem = f"SAMANTHA_PROVIDER={chosen} needs {entry.key}"
+        elif owner and owner != chosen:
+            problem = (
+                f"SAMANTHA_BASE_URL is the address of {PROVIDERS[owner].label}, but "
+                f"the provider is {chosen}"
+            )
+        elif not (model or entry.model):
+            problem = (
+                f"SAMANTHA_PROVIDER={chosen} needs SAMANTHA_MODEL, the model's name "
+                "on the server (for Ollama, a name from `ollama list`)"
+            )
+    return dict(
+        provider=chosen,
+        model=model or entry.model or "",
+        base_url=address or entry.base_url,
+        api_key=None if problem else keys[chosen] or None,
+        model_problem=problem,
+    )
+
+
 def _env_number(
     name: str,
     cast: type[int] | type[float],
@@ -185,8 +251,8 @@ def _env_number(
 
 
 def _dotenv_key_allowed(key: str) -> bool:
-    """Only Samantha's own settings and the OpenAI key may come from .env."""
-    return key == "OPENAI_API_KEY" or key.startswith("SAMANTHA")
+    """Only Samantha's own settings and the model keys may come from .env."""
+    return key.startswith("SAMANTHA") or key in {p.key for p in PROVIDERS.values()}
 
 
 _INLINE_COMMENT = re.compile(r"\s+#")
@@ -240,12 +306,12 @@ def _dotenv_files(start: Path | None = None) -> list[Path]:
     return found
 
 
-def _key_source(start: Path | None) -> str:
-    """Where OPENAI_API_KEY comes from, for the startup line."""
-    if "OPENAI_API_KEY" in os.environ:
+def _key_source(start: Path | None, key: str) -> str:
+    """Where a provider's key comes from, for the startup line."""
+    if key in os.environ:
         return "process environment"
     for path in _dotenv_files(start):
-        if "OPENAI_API_KEY" in _read_dotenv(path):
+        if key in _read_dotenv(path):
             return str(path)
     return "process environment"
 
@@ -298,8 +364,8 @@ def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None
     from .act.ledger import Ledger
 
     _resident.ledger = Ledger(state / "ledger.json")
-    if not config.api_key and config.mode in {"advise", "act"}:
-        LOG.info("no API key; cognition dormant")
+    if not config.can_think and config.mode in {"advise", "act"}:
+        LOG.info("cognition dormant: %s", config.model_problem or "no API key")
     LOG.info(
         "resident armed · mode=%s · pid=%s · project=%s",
         config.mode,
@@ -383,10 +449,15 @@ def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None
         "watching: logs, stdout/stderr, numeric metrics, exceptions, stalls, "
         "aspiration gaps, regressions"
     )
-    if config.api_key:
-        source = _key_source(root)
+    if config.can_think:
+        provider = PROVIDERS[config.provider]
         LOG.info(
-            "cognition: checking OpenAI %s · credentials: %s", config.model, source
+            "cognition: checking %s %s · credentials: %s",
+            f"{config.base_url}, model"
+            if config.provider == "local"
+            else provider.label,
+            config.model,
+            _key_source(root, provider.key) if config.api_key else "none",
         )
     LOG.info("attach: samantha --pid %s", os.getpid())
     _start_runtime(_resident)
@@ -397,7 +468,7 @@ def _start_runtime(current: Resident) -> None:
     """Start cognition and local chat; failures cannot escape into the host."""
     try:
         from .cognition.harness import Cognition
-        from .cognition.llm import OpenAILLM
+        from .cognition.llm import connect
         from .sentinels import Sentinels
 
         autonomous = current.config.mode == "act" and current.config.autonomy == "goal"
@@ -433,16 +504,8 @@ def _start_runtime(current: Resident) -> None:
                 slack,
                 float(getattr(current.config, "trigger_dwell", DEFAULT_TRIGGER_DWELL)),
             )
-        if current.config.api_key and current.config.mode in {"advise", "act"}:
-            current.cognition = Cognition(
-                current,
-                OpenAILLM(
-                    current.config.api_key,
-                    current.config.model,
-                    current.config.base_url,
-                    current.config.llm_timeout,
-                ),
-            )
+        if current.config.can_think and current.config.mode in {"advise", "act"}:
+            current.cognition = Cognition(current, connect(current.config))
             if current.config.mode == "act":
                 from .act.controller import ActController
 

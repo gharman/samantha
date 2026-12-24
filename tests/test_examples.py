@@ -68,7 +68,7 @@ def test_demo_without_a_key_says_where_to_put_it(tmp_path: Path) -> None:
     (tmp_path / "demo.py").write_text((REPO / "demo.py").read_text())
     result = _run(tmp_path, ["demo.py", "aliens"], tmp_path)
     assert result.returncode == 2, result.stdout + result.stderr
-    assert "No OpenAI API key" in result.stdout
+    assert "No model for Samantha: set OPENAI_API_KEY or ANTHROPIC_API_KEY" in result.stdout
     assert "cp .env.example .env" in result.stdout
 
 
@@ -122,6 +122,7 @@ def test_aliens_status_line_is_not_a_metric() -> None:
 def test_env_example_has_the_key_name_and_no_key(tmp_path: Path) -> None:
     text = (REPO / ".env.example").read_text()
     assert re.search(r"^OPENAI_API_KEY=$", text, re.M)
+    assert re.search(r"^ANTHROPIC_API_KEY=$", text, re.M)
     assert ".env" in (REPO / ".gitignore").read_text().split()
 
 
@@ -256,17 +257,20 @@ def test_training_window_falls_back_to_the_png_without_a_display(tmp_path: Path)
 
 stories = pytest.mark.skipif(os.getenv("RUN_EXAMPLE_STORIES") != "1",
                              reason="set RUN_EXAMPLE_STORIES=1 for the full offline stories")
+each_provider = pytest.mark.parametrize("provider", ["openai", "anthropic", "local"])
 
 
 @stories
-def test_aliens_story_samantha_acts_at_the_first_hit(tmp_path: Path) -> None:
+@each_provider
+def test_aliens_story_samantha_acts_at_the_first_hit(tmp_path: Path, provider: str) -> None:
     """(a) The first move is planned before P; the first hit applies it at once.
     It is one notch on two knobs, not every knob to its easy end."""
     _needs("pygame")
     summary = tmp_path / "summary.json"
-    result = _run(STORIES, ["aliens_story.py", "--headless", "--quiet", "--out",
-                            str(tmp_path / "out"), "--summary", str(summary),
-                            "--max-latency", "2"], tmp_path, timeout=600)
+    result = _run(STORIES, ["aliens_story.py", "--headless", "--quiet",
+                            "--provider", provider, "--out", str(tmp_path / "out"),
+                            "--summary", str(summary), "--max-latency", "2"],
+                  tmp_path, timeout=600)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout
     # [samantha] lines
@@ -286,15 +290,17 @@ def test_aliens_story_samantha_acts_at_the_first_hit(tmp_path: Path) -> None:
 
 
 @stories
-def test_aliens_story_harder_when_the_player_cruises(tmp_path: Path) -> None:
+@each_provider
+def test_aliens_story_harder_when_the_player_cruises(tmp_path: Path, provider: str) -> None:
     """(b) 30 s of play with no hit: one notch harder, one knob, back toward the
     start. (c) Never harder than the start: the give-back stops at the starting
     values, and a request past them is refused."""
     _needs("pygame")
     summary = tmp_path / "summary.json"
-    result = _run(STORIES, ["aliens_story.py", "--headless", "--quiet", "--dodge", "--out",
-                            str(tmp_path / "out"), "--summary", str(summary),
-                            "--max-latency", "2"], tmp_path, timeout=600)
+    result = _run(STORIES, ["aliens_story.py", "--headless", "--quiet", "--dodge",
+                            "--provider", provider, "--out", str(tmp_path / "out"),
+                            "--summary", str(summary), "--max-latency", "2"],
+                  tmp_path, timeout=600)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout
     data = json.loads(summary.read_text())
@@ -323,18 +329,20 @@ def test_aliens_story_harder_when_the_player_cruises(tmp_path: Path) -> None:
 
 
 @stories
-def test_training_story_samantha_acts_by_herself(tmp_path: Path) -> None:
+@each_provider
+def test_training_story_samantha_acts_by_herself(tmp_path: Path, provider: str) -> None:
     _needs("numpy", "matplotlib")
-    result = _run(STORIES, ["training_story.py", "--out", str(tmp_path / "out")], tmp_path,
-                  timeout=600)
+    result = _run(STORIES, ["training_story.py", "--provider", provider, "--out",
+                            str(tmp_path / "out")], tmp_path, timeout=600)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout
 
 
 @stories
-def test_training_story_chat_path(tmp_path: Path) -> None:
+@each_provider
+def test_training_story_chat_path(tmp_path: Path, provider: str) -> None:
     _needs("numpy", "matplotlib")
-    result = _run(STORIES, ["training_story.py", "--wait", "--out", str(tmp_path / "out")],
-                  tmp_path, timeout=600)
+    result = _run(STORIES, ["training_story.py", "--wait", "--provider", provider, "--out",
+                            str(tmp_path / "out")], tmp_path, timeout=600)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout

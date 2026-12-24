@@ -96,6 +96,16 @@ enforced and is not would be worse than none.
 planning turn can hold that lock for minutes. A counter tells such a turn that
 everything was reverted, so its plan is dropped.
 
+## Providers over plain HTTP
+
+Each provider is a small class over `httpx`, not the vendor's package: Samantha is
+installed in the operator's program, and a vendor package there could conflict with
+the version that the program needs. The provider is chosen from the key that is set.
+When two keys are set, or a base URL has no named provider, nothing is sent: a guess
+could send source code or a key to the wrong company. Samantha checks each structured
+reply against its schema herself, for every provider, because a local server can
+accept `response_format` and ignore it.
+
 ## Owning-thread calls without host hooks
 
 Thread-affine objects reject calls from the chat thread. Rather than require a host

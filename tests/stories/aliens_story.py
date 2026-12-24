@@ -20,8 +20,9 @@ Alien.speed 15 (harder than the start of 13); Samantha must refuse that.
 
   python aliens_story.py --headless            # about 15 s, scripted model
   python aliens_story.py --headless --dodge    # about 60 s, scripted model
-  python aliens_story.py --headless --live     # the real model: OPENAI_API_KEY and
-                                               # SAMANTHA_BASE_URL from the environment
+  python aliens_story.py --headless --provider anthropic   # or local
+  python aliens_story.py --headless --live     # the real model: the provider, key,
+                                               # and model from the environment
   python aliens_story.py --self-test           # check the scripted model only
 
 Before the game starts, this script replaces pygame functions from the
@@ -47,7 +48,9 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scripted import LABEL, format_name, message, scripted_env, serve  # noqa: E402
+from scripted import (  # noqa: E402
+    LABEL, PROVIDERS, format_name, message, scripted_env, serve,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 PLAY = REPO / "examples" / "aliens" / "play.py"
@@ -547,8 +550,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="after Samantha's first change the player is never hit (the story "
                         "ignores the player's collisions)")
     p.add_argument("--live", action="store_true",
-                   help="the real model: OPENAI_API_KEY and SAMANTHA_BASE_URL from the "
+                   help="the real model: the provider, key, and model from the "
                         "environment (default: the scripted model)")
+    p.add_argument("--provider", choices=PROVIDERS, default="openai",
+                   help="the protocol of the scripted model (default openai)")
     p.add_argument("--seed", type=int, default=3, help="seed for the game and the player")
     p.add_argument("--samantha", choices=("act", "off"), default="act",
                    help="off: only the game and the scripted player")
@@ -614,9 +619,10 @@ def main(argv: list[str] | None = None) -> int:
         for key, value in demo.items():
             os.environ.setdefault(key, value)
         if not args.live:
-            server = serve(respond)
+            server = serve(respond, args.provider)
             os.environ.update(scripted_env(server))
-        say(f"model: {'real (live)' if args.live else 'scripted'}; Samantha state in {state}")
+        model = "real (live)" if args.live else f"scripted, {args.provider} protocol"
+        say(f"model: {model}; Samantha state in {state}")
     if args.headless:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
         os.environ["SDL_AUDIODRIVER"] = "dummy"
@@ -756,6 +762,10 @@ def main(argv: list[str] | None = None) -> int:
                 after <= before / 2)
     say("hits in the last minute, every 10 s of play: "
         + " ".join(str(recent) for _, recent in session.trace))
+    if server:
+        checks["the scripted model refused no request"] = not server.refused
+        for reason in server.refused:
+            say(f"refused: {reason}")
     summary["checks"] = checks
     if args.summary:
         Path(args.summary).write_text(json.dumps(summary, indent=2, default=str))

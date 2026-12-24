@@ -142,17 +142,17 @@ def _continue_detached(
     project = str(hello.get("project") or "unknown")
     try:
         from samantha._boot import Config
-        from samantha.cognition.llm import OpenAILLM
+        from samantha.cognition.llm import connect
         from samantha.state import Journal, state_root
 
-        config = Config.resolve(_dotenv_start=root)
-        if not config.api_key:
-            print(
-                "Detached chat is unavailable because no model credentials were found."
-            )
+        # The provider that the resident used, with the key that this terminal finds.
+        config = Config.resolve(
+            _dotenv_start=root, provider=hello.get("provider") or "openai"
+        )
+        if not config.can_think:
+            print(f"Detached chat is unavailable: {config.model_problem}.")
             return 0
-        model = str(hello.get("model") or config.model)
-        llm = OpenAILLM(config.api_key, model, config.base_url, config.llm_timeout)
+        llm = connect(config, model=str(hello.get("model") or config.model))
         state = state_root(project, config.state_dir)
         journal = Journal(state, f"detached-{int(time.time())}-{os.getpid()}")
         theory = _read_text(state / "model.md", 30_000)

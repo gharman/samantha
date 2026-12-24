@@ -5,6 +5,7 @@ and the two demos, see the [README](../README.md).
 
 - [How Samantha works](#how-samantha-works)
 - [Settings: .env and the environment](#settings-env-and-the-environment)
+- [Model providers](#model-providers)
 - [Tell Samantha what you want](#tell-samantha-what-you-want)
 - [Modes and autonomy](#modes-and-autonomy)
 - [Talk to Samantha](#talk-to-samantha)
@@ -24,7 +25,7 @@ usual; there is no wrapper command. At startup Samantha:
    folder above it, that has `pyproject.toml` or `.git`.
 2. Prints her startup lines (`[samantha] ...`): mode, process ID, memory folder,
    entry file, goal, the number of `# daemon:` directives, and the model.
-3. Checks the OpenAI key and the model on a background thread. A failure is
+3. Checks the API key and the model on a background thread. A failure is
    reported once, with the API's error, and the program keeps running.
 4. Reads the project (the entry file and its local imports first, then the
    other project files; README, `pyproject.toml`, docstrings, to-do notes, and
@@ -45,13 +46,14 @@ If Samantha cannot start, your program keeps running and one
 `[samantha] disabled: <error>` line goes to stderr.
 
 **What goes to the model API.** In `advise` and `act` modes Samantha sends
-these to OpenAI (or to `SAMANTHA_BASE_URL`): your project's Python files (up
+these to the [model provider](#model-providers) (OpenAI, Anthropic, or the server
+at `SAMANTHA_BASE_URL`): your project's Python files (up
 to 180,000 characters), README and `pyproject.toml`, lines of stdout, stderr,
 and logging, live values and paths from your program, and the chat. Do not
 expect secrets in this data to be removed: the redaction applies to her
 journal and memory files, not to the source she sends. She does not read `.env` files into the model input. Do not use her on
-a program whose source or output must not leave your machine. `observe` mode
-makes no model calls.
+a program whose source or output must not leave your machine, unless the provider
+is a model server on that machine. `observe` mode makes no model calls.
 
 ## Settings: .env and the environment
 
@@ -67,15 +69,17 @@ The order of precedence, highest first:
 2. `.env` in the project root.
 3. `.env` in the working folder.
 
-Only `OPENAI_API_KEY` and settings that start with `SAMANTHA` are read from a
-`.env` file. Other lines in the file are ignored, and Samantha never puts
+Only `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and settings that start with
+`SAMANTHA` are read from a `.env` file. Other lines in the file are ignored, and Samantha never puts
 values from `.env` into your program's environment. Keep `.env` out of git
 (add it to `.gitignore`). The startup line `credentials: ...` tells where the
 key came from.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `OPENAI_API_KEY` | none | The OpenAI key. With no key, Samantha observes but does not think or talk. |
+| `OPENAI_API_KEY` | none | The OpenAI key. With no key and no local model, Samantha observes but does not think or talk. |
+| `ANTHROPIC_API_KEY` | none | The Anthropic key. |
+| `SAMANTHA_PROVIDER` | from the key | `openai`, `anthropic`, or `local` ([model providers](#model-providers)). Needed when both keys are set, and for a local model. |
 | `SAMANTHA` | `advise` | The mode: `off`, `observe`, `advise`, or `act` ([modes](#modes-and-autonomy)). |
 | `SAMANTHA_AUTONOMY` | `off` | `goal`: in act mode, Samantha acts by herself on an unmet goal. |
 | `SAMANTHA_AUTONOMY_DWELL` | `600` | Seconds between two autonomous turns for one series, and between two wakes for one repeating line (at least 30). |
@@ -85,8 +89,9 @@ key came from.
 | `SAMANTHA_RECURRENCE_COUNT` | `5` | A WARNING or ERROR line that comes this many times within the window wakes Samantha again. Lines that differ only in their numbers count as the same line. While it keeps repeating, she wakes at most once per `SAMANTHA_AUTONOMY_DWELL`. `0`: only the first such line wakes her. |
 | `SAMANTHA_RECURRENCE_WINDOW` | `120` | The window for `SAMANTHA_RECURRENCE_COUNT`, in seconds (`0`: off). |
 | `SAMANTHA_GOAL` | none | The operator goal, in words. |
-| `SAMANTHA_MODEL` | `gpt-5.6-terra` | The model. Samantha uses OpenAI's Responses API. |
-| `SAMANTHA_BASE_URL` | `https://api.openai.com` | The API address (for a proxy or a compatible server). |
+| `SAMANTHA_MODEL` | `gpt-5.6-terra` (OpenAI), `claude-opus-5-6` (Anthropic) | The model. A local model has no default: this setting is required. |
+| `SAMANTHA_BASE_URL` | the provider's address; `http://localhost:11434` for `local` | The API address (a local server, or a proxy). |
+| `SAMANTHA_LOCAL_API_KEY` | none | A key for the local server, if it needs one. |
 | `SAMANTHA_STATE_DIR` | `~/.samantha` | The base folder for her memory. |
 | `SAMANTHA_QUIET` | off | `1`: no `[samantha]` lines in the terminal. |
 | `SAMANTHA_LOG_LEVEL` | `INFO` | `WARNING`, `ERROR`, `CRITICAL`, or `OFF` shows fewer lines. |
@@ -100,6 +105,49 @@ key came from.
 A value that is not a number is ignored with a warning, and the default is
 used. `SAMANTHA_QUIET` and `SAMANTHA_LOG_LEVEL` belong to the program that
 imports Samantha, not to the `samantha` chat command.
+
+## Model providers
+
+| `SAMANTHA_PROVIDER` | API | Key |
+|---|---|---|
+| `openai` | OpenAI's Responses API | `OPENAI_API_KEY` |
+| `anthropic` | Anthropic's Messages API | `ANTHROPIC_API_KEY` |
+| `local` | A server with OpenAI's Chat Completions API: Ollama, LM Studio, vLLM | `SAMANTHA_LOCAL_API_KEY`, only if the server needs one |
+
+If `SAMANTHA_PROVIDER` is not set, Samantha uses the provider whose key is set. If
+both keys are set, or if only the Anthropic key and `SAMANTHA_BASE_URL` are set, she
+does not guess: she makes no model calls, and the startup line and the chat say
+which setting is missing. A key goes only to its own provider. The startup line
+`cognition: checking ...` names the provider and the model.
+
+**Anthropic.** The default model, `claude-opus-5-6`, needs 30-day data retention in
+your Anthropic organization. With zero data retention, set
+`SAMANTHA_MODEL=claude-opus-5-5`. Anthropic's safety classifiers can decline a
+request. For the Fable 5, Opus 5, and later Sonnet 5 models, Samantha asks the API
+to give a declined request to another Anthropic model in the same call. If that
+does not help, the error says that the request was refused.
+
+**A local model.** For Ollama:
+
+```console
+OLLAMA_CONTEXT_LENGTH=64000 ollama serve
+SAMANTHA_PROVIDER=local SAMANTHA_MODEL=qwen3:32b python app.py
+```
+
+- The context length matters. Samantha sends source code and live values, which
+  can be tens of thousands of tokens. Ollama's default context can be as small as
+  4,096 tokens, and it cuts the rest without an error. When the server reports that
+  it read much less than Samantha sent, she logs a warning.
+- Each plan, wake, and analysis must follow a strict JSON schema. Samantha asks the
+  server to enforce it (`response_format`), and checks each reply. A reply that
+  does not fit is an error that names the schema and the first wrong field: in the
+  terminal, and in the chat reply. Nothing is changed.
+- The schema check does not make a plan good. In a test with a 1.7B model, each
+  reply was valid, but the model asked for the value `{"value": 20}` where 20 was
+  right. Use the largest model that your machine can run, and use `advise` mode
+  before `act` mode.
+- For LM Studio, set `SAMANTHA_BASE_URL=http://localhost:1234`. For vLLM,
+  `SAMANTHA_BASE_URL=http://localhost:8000`. An address that ends in `/v1` works too.
 
 ## Tell Samantha what you want
 

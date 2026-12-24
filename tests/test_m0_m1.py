@@ -53,16 +53,6 @@ def test_dotenv_can_be_loaded_from_discovered_root(
     assert config.dotenv_file == str(project / ".env")
 
 
-def test_anthropic_key_is_not_used_as_openai_bearer_token(
-    tmp_path: Path, monkeypatch: object
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-secret")
-    config = Config.resolve()
-    assert config.api_key is None
-
-
 def test_dotenv_does_not_leak_unrelated_keys_into_host_environment(
     tmp_path: Path, monkeypatch: object
 ) -> None:
@@ -130,9 +120,9 @@ def test_startup_names_the_file_that_holds_the_key(
     (cwd / ".env").write_text("OPENAI_API_KEY=cwd-key\n")
     monkeypatch.chdir(cwd)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    assert _key_source(project) == str(cwd / ".env")
+    assert _key_source(project, "OPENAI_API_KEY") == str(cwd / ".env")
     monkeypatch.setenv("OPENAI_API_KEY", "env-key")
-    assert _key_source(project) == "process environment"
+    assert _key_source(project, "OPENAI_API_KEY") == "process environment"
 
 
 def test_dotenv_strips_unquoted_inline_comment(

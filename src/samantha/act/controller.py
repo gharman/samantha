@@ -218,7 +218,11 @@ class ActController:
                 plan = planner([{"role": "user", "content": json.dumps(context)}])
             except Exception as exc:
                 logging.getLogger("samantha").warning("act planning failed: %s", exc)
-                return self._plain_fallback(operator_text)
+                failure = f"Nothing was changed: I could not plan the change: {exc}"
+                try:
+                    return f"{failure}\n\n{self._plain_fallback(operator_text)}"
+                except Exception:
+                    return failure  # the chat request failed too
             operations = self._decode_operations(plan.get("operations", []))
             if not operations:
                 return str(plan.get("reply") or self._plain_fallback(operator_text))
