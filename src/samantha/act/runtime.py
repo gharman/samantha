@@ -434,6 +434,9 @@ class RuntimeOperator:
             group.undo.append((alias, original))
 
         wrapper.__name__ = getattr(original, "__name__", "samantha_interceptor")
+        # The wrapper stands in for the host's callable: with Samantha's own module
+        # name it would drop off the live graph (introspect._samantha_owned).
+        wrapper.__module__ = getattr(original, "__module__", None)
         wrapper.__wrapped__ = original
         node.write(wrapper)
         # Even one-shot interceptors are revertible until they fire; restoring the
