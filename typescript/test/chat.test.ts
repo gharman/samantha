@@ -140,8 +140,8 @@ test("the terminal client", { concurrency: true }, async (t) => {
   });
 
   await t.test("Python's client talks to a Node resident", async (t) => {
-    if (spawnSync("python3", ["-c", "import sys; sys.exit(sys.version_info < (3, 11))"]).status !== 0) {
-      return t.skip("needs Python 3.11");
+    if (spawnSync("python3", ["-c", "import sys; sys.exit(sys.version_info < (3, 12))"]).status !== 0) {
+      return t.skip("needs Python 3.12");
     }
     const model = await new ScriptedModel({
       plan: () => plan("Slower.", operation("set", "exposed:speed", { value: 1 })),

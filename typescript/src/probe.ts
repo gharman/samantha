@@ -12,7 +12,7 @@
 
 import inspector from "node:inspector";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { message } from "./config.js";
 import { AGENT_EXPRESSION, type PendingBinding } from "./protocol.js";
@@ -43,6 +43,8 @@ const SCAN_HEAP_LIMIT = 512 * 1024 * 1024;
 const MAX_STEPS = 600;
 /** An idle program may run nothing for a while; waiting does not hold it up. */
 const PAUSE_WAIT_MS = 1_500;
+const PAUSE_TRIES = 5;
+const ASSIGN_TRIES = 20;
 /** How long an assignment waits for the module to run. */
 const ASSIGN_WAIT_MS = 5_000;
 const REPLY_TIMEOUT_MS = 15_000;
@@ -126,13 +128,13 @@ export class Probe {
           return `the module did not run in ${ASSIGN_WAIT_MS / 1000}s, so nothing was assigned`;
         }
         try {
-          for (let tries = 0; frame && tries < 3; tries += 1) {
+          for (let tries = 0; frame && tries < ASSIGN_TRIES; tries += 1) {
             await this.evaluateIn(frame, `${name} = ${AGENT_EXPRESSION}.swap(${token}, ${name})`);
             // A second evaluation reads the variable again from the paused frame.
             const holds = `${AGENT_EXPRESSION}.holds(${token}, ${name})`;
             if (await this.evaluateIn(frame, holds)) return null;
-            // A variable in a register of optimized code. After a step, V8 runs the
-            // function unoptimized, and the assignment reaches the variable.
+            // The variable is in a register of optimized code. After a step in this
+            // function, V8 runs it unoptimized, and the assignment reaches it.
             const next = this.nextPause(PAUSE_WAIT_MS);
             await this.post("Debugger.stepOver");
             frame = findFrame(await next, scriptId);
@@ -306,8 +308,10 @@ export class Probe {
 
   private async debugging<T>(work: () => Promise<T>): Promise<T> {
     await this.post("Debugger.enable");
+    // Never pause or step in Node's code, in a dependency, or in Samantha's tap.
+    const own = pathToFileURL(OWN_FOLDER).href.replace(/[^\w/:-]/g, "\\$&");
     await this.post("Debugger.setBlackboxPatterns", {
-      patterns: ["^node:", "/node_modules/"],
+      patterns: ["^node:", "/node_modules/", `^${own}`],
     });
     try {
       return await work();
@@ -322,9 +326,13 @@ export class Probe {
    * Node's timer or I/O code; step from there into the callback.
    */
   private async pauseInProject(): Promise<Paused | null> {
-    const first = this.nextPause(PAUSE_WAIT_MS);
-    await this.post("Debugger.pause");
-    let paused = await first;
+    let paused: Paused | null = null;
+    // V8 drops a request that arrives while Node's own code runs, so ask again.
+    for (let tries = 0; !paused && tries < PAUSE_TRIES; tries += 1) {
+      const next = this.nextPause(PAUSE_WAIT_MS / PAUSE_TRIES);
+      await this.post("Debugger.pause");
+      paused = await next;
+    }
     for (let steps = 0; paused && steps < MAX_STEPS; steps += 1) {
       if (paused.callFrames.some((frame) => this.scripts.has(frame.location.scriptId))) {
         return paused;
@@ -348,9 +356,10 @@ export class Probe {
       await this.post("Debugger.setBreakpointOnFunctionCall", { objectId }).catch(() => {});
     }
     while (Date.now() < deadline) {
-      const next = this.nextPause(deadline - Date.now());
+      const next = this.nextPause(1_000);
       if (paused) await this.resume();
-      paused = await next;
+      // The module may also be in a loop that calls no function.
+      paused = (await next) ?? (await this.pauseInProject());
       frame = findFrame(paused, scriptId);
       if (frame) return frame;
     }

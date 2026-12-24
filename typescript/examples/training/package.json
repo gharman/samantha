@@ -1,0 +1,8 @@
+{
+  "name": "distill",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "samantha": "file:../.."
+  }
+}

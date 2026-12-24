@@ -119,7 +119,7 @@ export class Agent {
       this.operate(group, operation),
     settle: (token: number, verified: boolean, error: string | null): OperationResult =>
       this.settle(token, verified, error),
-    revert: (group: string): { ok: boolean; bindings: PendingBinding[] } => this.revert(group),
+    revert: (group: string) => this.revert(group),
     rewrite: (...rule: Parameters<StreamTaps["addRewrite"]>): RewriteRule =>
       this.taps.addRewrite(...rule),
     dropRewrite: (id: string): boolean => this.taps.removeRewrite(id),
@@ -363,6 +363,8 @@ export class Agent {
       this.remember(group, { binding, old: waiting.previous });
       return result;
     }
+    // A revert that failed can be tried again.
+    if (!verified && !result) this.remember(group, { binding, old: waiting.value });
     return {
       op: result?.op ?? "revert",
       path,
@@ -379,26 +381,27 @@ export class Agent {
     else this.undo.set(group, [undo]);
   }
 
-  private revert(group: string): { ok: boolean; bindings: PendingBinding[] } {
-    let ok = true;
+  private revert(group: string): { failures: string[]; bindings: PendingBinding[] } {
+    const failures: string[] = [];
     const bindings: PendingBinding[] = [];
-    for (const { node, binding, old } of (this.undo.get(group) ?? []).reverse()) {
+    const changes = this.undo.get(group) ?? [];
+    this.undo.delete(group);
+    for (const change of changes.reverse()) {
+      const { node, binding, old } = change;
       if (binding) {
-        const path = binding.name;
-        bindings.push(
-          this.wait({ binding, path, value: old, group, result: null }),
-        );
+        bindings.push(this.wait({ binding, path: binding.name, value: old, group, result: null }));
         continue;
       }
       try {
         node!.write(old);
-        ok &&= isDeepStrictEqual(node!.read(), old);
-      } catch {
-        ok = false;
+        if (isDeepStrictEqual(node!.read(), old)) continue;
+        failures.push(`${node!.path}: assignment did not persist`);
+      } catch (error) {
+        failures.push(`${node!.path}: ${describeError(error)}`);
       }
+      this.remember(group, change);
     }
-    this.undo.delete(group);
-    return { ok, bindings };
+    return { failures, bindings };
   }
 
   /** {"$ref": "exact live path"} passes an existing live object. */

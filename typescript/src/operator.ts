@@ -33,6 +33,8 @@ export interface Group {
   /** True when an operation changed something that revert can undo. */
   changed: boolean;
   status: "active" | "failed" | "reverted" | "revert_failed";
+  /** What the last revert could not put back. */
+  failures: string[];
   expiresAt: number | null;
 }
 
@@ -82,6 +84,7 @@ export class RuntimeOperator {
       rewrites: [],
       changed: false,
       status: "active",
+      failures: [],
       expiresAt: null,
     };
     this.groups.set(group.id, group);
@@ -139,25 +142,32 @@ export class RuntimeOperator {
     return ok;
   }
 
+  /** Undo a group. True when everything is back; what failed can be tried again. */
   async revert(id: string, reason = "operator request"): Promise<boolean> {
     const group = this.groups.get(id);
     if (!group || group.status === "reverted") return false;
     // Set first: a second failure signal must not start the same revert again.
     group.status = "reverted";
-    const outcome = await this.host.call<{ ok: boolean; bindings: PendingBinding[] }>(
-      "revert",
-      id,
-    );
-    let { ok } = outcome;
-    for (const binding of outcome.bindings) ok = (await this.settle(binding)).ok && ok;
-    for (const rule of group.rewrites) await this.host.call("dropRewrite", rule);
-    if (!ok) group.status = "revert_failed";
-    this.journal.write("revert", { intervention_id: id, reason, verified: ok });
-    return ok;
+    const { failures, bindings } = await this.host.call<{
+      failures: string[];
+      bindings: PendingBinding[];
+    }>("revert", id);
+    for (const binding of bindings) {
+      const { ok, path, detail } = await this.settle(binding);
+      if (!ok) failures.push(`${path}: ${detail}`);
+    }
+    for (const rule of group.rewrites.splice(0)) await this.host.call("dropRewrite", rule);
+    if (failures.length) group.status = "revert_failed";
+    group.failures = failures;
+    this.journal.write("revert", {
+      intervention_id: id, reason, verified: !failures.length, failures,
+    });
+    return !failures.length;
   }
 
   private isRevertible(group: Group): boolean {
-    return group.status === "active" && (group.changed || group.rewrites.length > 0);
+    if (group.status !== "active" && group.status !== "revert_failed") return false;
+    return group.changed || group.rewrites.length > 0;
   }
 
   private expireLater(group: Group, operations: Operation[]): void {
@@ -229,7 +239,9 @@ export class RuntimeOperator {
       };
     }
     const ok = await this.revert(chosen.id);
-    const detail = ok ? `reverted ${chosen.id} (${chosen.intent})` : "revert failed";
+    const detail = ok
+      ? `reverted ${chosen.id} (${chosen.intent})`
+      : `revert failed: ${chosen.failures.join("; ")}`;
     return { op: "revert", path: chosen.id, ok, detail, verified: ok, value: null };
   }
 

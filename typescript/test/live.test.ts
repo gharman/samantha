@@ -76,8 +76,7 @@ test("an async program", parallel, async (t) => {
     await host.say("shout");
     await host.until(/STATE ODDS=60/);
     await host.say("undo");
-    await sleep(200);
-    assert.match(host.stdout.trim().split("\n").at(-1)!, /^state odds=60/);
+    await host.until(/STATE ODDS=60[^]*\nstate odds=60[^\n]*\n$/);
   });
 
   await t.test("a variable that nothing can assign now is reported, not claimed", async (t) => {
@@ -136,9 +135,8 @@ test("a program that never returns to its event loop", parallel, async (t) => {
     await host.until(/cold-start analysis ready/);
     await host.say("raise both");
     await host.until(/weight=4 rate=2/);
-    await host.say("undo");
-    await sleep(100);
-    assert.match(host.stdout, /state weight=1 rate=1 true\n$/);
+    assert.match(String((await host.say("undo")).reply), /✓ revert/);
+    await host.until(/weight=4 rate=2 [^]*weight=1 rate=1 true\n$/);
   });
 
   await t.test("ends normally, and its last lines are in the journal", async (t) => {
@@ -161,12 +159,14 @@ test("the host stays itself", parallel, async (t) => {
     for (const expected of ["ok 1", "ok 2", "ok 3", "too many"]) assert.equal(await get(), expected);
     // An idle server runs none of its code; the next request lets the assignment in.
     const reply = host.say("raise the limit");
-    let answers = 0;
-    const traffic = setInterval(() => void get().then(() => (answers += 1)), 100);
-    t.after(() => clearInterval(traffic));
-    assert.match(String((await reply).reply), /✓ set module:host.cjs::limit/);
+    let raised = "";
+    void reply.then((row) => (raised = String(row.reply)));
+    while (!raised) {
+      await get();
+      await sleep(50);
+    }
+    assert.match(raised, /✓ set module:host.cjs::limit/);
     assert.match(await get(), /^ok/);
-    assert.ok(answers > 0);
   });
 
   for (const [how, code] of [["exit", 3], ["plain", 0]] as const) {

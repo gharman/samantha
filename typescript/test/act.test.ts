@@ -277,6 +277,22 @@ test("revert through a plan: the last change, or one by its id", async (t) => {
   assert.deepEqual(details(none), ["false no active intervention matches"]);
 });
 
+test("a revert that fails says what is left, and can be tried again", async (t) => {
+  const all = parts(t);
+  const scope = { box: { x: 1 } as Row };
+  const { box } = scope;
+  all.host.module("m.ts", scope);
+  const group = await execute(all, "process", operation("set", "module:m.ts::box/x", { value: 2 }));
+  Object.defineProperty(box, "x", { writable: false });
+  const failed = await execute(all, "process", operation("revert", "last"));
+  assert.deepEqual(details(failed), [
+    "false revert failed: module:m.ts::box/x: TypeError: module:m.ts::box/x rejected the assignment",
+  ]);
+  Object.defineProperty(box, "x", { writable: true });
+  assert.equal(await all.runtime.revert(group.id), true);
+  assert.equal(box.x, 1);
+});
+
 test("an output rewrite is registered, reported as unverified, and removed by revert", async (t) => {
   const all = parts(t);
   const group = await execute(
@@ -285,9 +301,9 @@ test("an output rewrite is registered, reported as unverified, and removed by re
     operation("rewrite_output", null, { value: { replace: "b" } }),
   );
   assert.deepEqual(group.results.map((r) => [r.ok, r.verified]), [[true, false], [false, false]]);
-  assert.equal(all.host.taps.removeRewrite(group.rewrites[0]!), true);
-  all.host.taps.addRewrite("a", "b");
+  const [rule] = group.rewrites;
   assert.equal(await all.runtime.revert(group.id), true);
+  assert.equal(all.host.taps.removeRewrite(rule!), false);
 });
 
 // --- the map ---------------------------------------------------------------------

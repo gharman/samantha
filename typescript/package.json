@@ -26,11 +26,15 @@
   "files": [
     "dist"
   ],
+  "workspaces": [
+    "examples/training"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepare": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.test.json",
-    "test": "tsc -p tsconfig.json && node --test \"test/*.test.ts\""
+    "test": "tsc -p tsconfig.json && node --test \"test/*.test.ts\"",
+    "demo": "node examples/demo.ts"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
