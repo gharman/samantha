@@ -221,8 +221,10 @@ fn load_bias() -> u64 {
         _: libc::size_t,
         data: *mut libc::c_void,
     ) -> libc::c_int {
-        // The first object is the program itself. The address has the size of a pointer.
-        *data.cast::<u64>() = u64::try_from((*info).dlpi_addr).unwrap_or(0);
+        // The first object is the program itself.
+        #[allow(clippy::useless_conversion)] // u32 on a 32-bit system
+        let base = u64::try_from((*info).dlpi_addr).unwrap_or(0);
+        *data.cast::<u64>() = base;
         1
     }
     let mut bias = 0u64;

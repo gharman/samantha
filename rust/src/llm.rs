@@ -1,5 +1,6 @@
 //! OpenAI Responses API client.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -29,6 +30,7 @@ impl Llm {
         };
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .unversioned_rustls_crypto_provider(Arc::new(cryptography()))
             .build();
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -126,6 +128,14 @@ impl Llm {
             .map_err(|error| format!("OpenAI returned a response that is not JSON: {error}"))?;
         output_text(&payload)
     }
+}
+
+/// ring and not aws-lc: the build of aws-lc takes much longer, and it needs a C cross
+/// compiler for a static musl program. rustls marks ring as deprecated because it has no
+/// post-quantum key exchange.
+#[allow(deprecated)]
+fn cryptography() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 type Answer = Result<ureq::http::Response<ureq::Body>, ureq::Error>;
@@ -353,6 +363,19 @@ mod tests {
         assert_eq!(llm.chat("hi").err(), failed("500: plain"));
         assert!(llm.plan_action("p").is_err());
         assert_eq!(llm.complete("w", "wake:x").unwrap()["actions"], json!([]));
+    }
+
+    /// SAMANTHA_TEST_TLS=1 asks the real server with a key that it refuses: this needs
+    /// the system certificates, and the proxy if there is one.
+    #[test]
+    fn a_real_server_refuses_a_wrong_key() {
+        if std::env::var_os("SAMANTHA_TEST_TLS").is_some() {
+            let base_url = crate::config::DEFAULT_BASE_URL;
+            let error = Llm::new("sk-wrong", "gpt-5.6-terra", base_url, 20.0).check();
+            assert!(error
+                .unwrap_err()
+                .starts_with("OpenAI API returned HTTP 401"));
+        }
     }
 
     #[test]

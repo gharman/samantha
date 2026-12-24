@@ -261,19 +261,20 @@ fn outline(text: &str) -> Vec<Value> {
 
 fn parameters(lines: &[&str]) -> Vec<String> {
     let head = lines.iter().take(20).copied().collect::<Vec<_>>().join(" ");
-    let Some(start) = head.find('(') else {
-        return Vec::new();
-    };
-    // Only the names at the first level: a type can hold commas and colons too.
-    let (mut depth, mut flat) = (0i32, String::new());
-    for c in head[start..].chars() {
+    let head = head.replace("->", " "); // its > closes nothing
+    let after_name = head.split_once("fn ").map_or("", |(_, rest)| rest);
+    // Only the names at the first level of the first (...): generics come before it, and
+    // a type can hold commas and colons too.
+    let (mut depth, mut inside, mut flat) = (0i32, false, String::new());
+    for c in after_name.chars() {
         match c {
+            '(' if depth == 0 => (depth, inside) = (1, true),
             '(' | '[' | '{' | '<' => depth += 1,
             ')' | ']' | '}' | '>' => depth -= 1,
-            c if depth == 1 => flat.push(c),
+            c if depth == 1 && inside => flat.push(c),
             _ => {}
         }
-        if depth <= 0 {
+        if inside && depth == 0 {
             break;
         }
     }
@@ -399,6 +400,16 @@ impl Kite {
                 {"kind": "impl", "line": 26, "name": "Kite"},
             ])
         );
+    }
+
+    #[test]
+    fn parameters_are_the_names_of_the_first_level() {
+        let names = |line: &str| parameters(&[line]);
+        assert_eq!(
+            names("pub fn run<T: Fn(A, B) -> C>(self: &Self, work: T, (a, b): (u8, u8)) {"),
+            ["self", "work"]
+        );
+        assert_eq!(names("fn none() -> Vec<u8> {"), [""; 0]);
     }
 
     #[test]
