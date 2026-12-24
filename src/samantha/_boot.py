@@ -25,6 +25,10 @@ MIN_AUTONOMY_DWELL = 30
 # (SAMANTHA_AUTONOMY_TRIGGER_DWELL).
 DEFAULT_TRIGGER_DWELL = 15
 MIN_TRIGGER_DWELL = 10
+# A WARNING or ERROR line that comes this many times in this many seconds wakes her
+# again (SAMANTHA_RECURRENCE_COUNT, SAMANTHA_RECURRENCE_WINDOW; 0: off).
+DEFAULT_RECURRENCE_COUNT = 5
+DEFAULT_RECURRENCE_WINDOW = 120
 _resident: Resident | None = None
 
 
@@ -56,6 +60,8 @@ class Config:
     # that moves one declared knob back toward its starting value, never past it.
     # It shares trigger_dwell with miss lines.
     autonomy_slack: str | None = None
+    recurrence_count: int = DEFAULT_RECURRENCE_COUNT
+    recurrence_window: float = DEFAULT_RECURRENCE_WINDOW
     log_level: str = "INFO"
     warnings: list[str] = field(default_factory=list)
 
@@ -99,6 +105,12 @@ class Config:
                 "SAMANTHA_AUTONOMY_TRIGGER_DWELL", float, DEFAULT_TRIGGER_DWELL
             ),
             autonomy_slack=(env("SAMANTHA_AUTONOMY_SLACK") or "").strip() or None,
+            recurrence_count=number(
+                "SAMANTHA_RECURRENCE_COUNT", int, DEFAULT_RECURRENCE_COUNT
+            ),
+            recurrence_window=number(
+                "SAMANTHA_RECURRENCE_WINDOW", float, DEFAULT_RECURRENCE_WINDOW
+            ),
             log_level=(
                 "OFF"
                 if _truthy(env("SAMANTHA_QUIET"))
@@ -127,6 +139,10 @@ class Config:
                 f"{MIN_TRIGGER_DWELL} seconds; using {MIN_TRIGGER_DWELL}"
             )
             values["trigger_dwell"] = float(MIN_TRIGGER_DWELL)
+        if values["recurrence_count"] == 1:
+            # One line is not a repeat: the novelty sentinel covers the first.
+            warnings.append("SAMANTHA_RECURRENCE_COUNT=1 is below 2 lines; using 2")
+            values["recurrence_count"] = 2
         for key, name in (
             ("autonomy_trigger", "SAMANTHA_AUTONOMY_TRIGGER"),
             ("autonomy_slack", "SAMANTHA_AUTONOMY_SLACK"),
@@ -370,9 +386,16 @@ def _start_runtime(current: Resident) -> None:
         # An unmet target keeps waking cognition, so a nudge that fell short (or a
         # turn that failed) gets another act turn after the dwell.
         dwell = float(getattr(current.config, "autonomy_dwell", DEFAULT_AUTONOMY_DWELL))
+        # A line that keeps repeating wakes her again after the same dwell, in every
+        # mode: a steady failure costs at most one model call per dwell.
+        rearm = {"log-recurrence": dwell} | ({"gap": dwell} if autonomous else {})
         current.sentinels = Sentinels(
             current.observer.metrics,
-            rearm={"gap": dwell} if autonomous else None,
+            rearm=rearm,
+            recurrence=(
+                current.config.recurrence_count,
+                current.config.recurrence_window,
+            ),
         )
         trigger = getattr(current.config, "autonomy_trigger", None)
         current.trigger = re.compile(trigger) if autonomous and trigger else None

@@ -3,10 +3,16 @@
 from __future__ import annotations
 import math
 import re
+import threading
 import time
+from collections import OrderedDict, deque
+from collections.abc import Callable
 from itertools import islice
 from dataclasses import dataclass, field
 from typing import Any
+
+# Line templates whose repeats are counted; the least recently seen goes first.
+MAX_TEMPLATES = 500
 
 
 @dataclass
@@ -17,12 +23,26 @@ class WakeEvent:
 
 
 class Sentinels:
-    def __init__(self, metrics: Any, rearm: dict[str, float] | None = None) -> None:
+    def __init__(
+        self,
+        metrics: Any,
+        rearm: dict[str, float] | None = None,
+        recurrence: tuple[int, float] = (0, 0.0),
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self.metrics, self.seen_templates = metrics, set()
         # Sentinel and series -> when it last fired. Each fires once, unless rearm
         # names its sentinel: then it fires again that many seconds later.
         self.fired: dict[str, float] = {}
         self.rearm = rearm or {}
+        # A line template seen `count` times in `window` seconds is one
+        # log-recurrence event (either is 0: off).
+        self.recurrence_count, self.recurrence_window = recurrence
+        self.clock = clock
+        # Template -> the times of its last `count` lines. An RLock: any host thread
+        # can print, and a signal handler can print inside inspect_line().
+        self.repeats: OrderedDict[str, deque[float]] = OrderedDict()
+        self._repeats_lock = threading.RLock()
 
     def inspect_line(self, text: str) -> list[WakeEvent]:
         events: list[WakeEvent] = []
@@ -33,7 +53,33 @@ class Sentinels:
                 events.append(
                     WakeEvent("log-novelty", {"line": text, "template": template})
                 )
+            if event := self._recurrence(text, template):
+                events.append(event)
         return self._once(events)
+
+    def _recurrence(self, text: str, template: str) -> WakeEvent | None:
+        """An event when this template came `count` times within the window."""
+        count, window = self.recurrence_count, self.recurrence_window
+        if count <= 0 or window <= 0:
+            return None
+        now = self.clock()
+        with self._repeats_lock:
+            times = self.repeats.setdefault(template, deque(maxlen=count))
+            self.repeats.move_to_end(template)
+            while len(self.repeats) > MAX_TEMPLATES:
+                self.repeats.popitem(last=False)
+            times.append(now)
+            span = now - times[0]
+            if len(times) < count or span > window:
+                return None
+        evidence = {
+            "line": text,
+            "template": template,
+            "count": count,
+            "window": window,
+            "span": round(span, 1),
+        }
+        return WakeEvent("log-recurrence", evidence, at=now)
 
     def inspect_metrics(self) -> list[WakeEvent]:
         events: list[WakeEvent] = []
