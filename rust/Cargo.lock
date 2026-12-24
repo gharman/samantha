@@ -525,6 +525,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "samantha-host-program"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "samantha",
+]
+
+[[package]]
 name = "schannel"
 version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"

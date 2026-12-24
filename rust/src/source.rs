@@ -77,7 +77,9 @@ fn read_within(entry: &Path, root: &Path, budget: usize) -> Value {
         let patterns = patterns();
         let captured = |pattern: &Regex| -> Vec<String> {
             let found = pattern.captures_iter(included);
-            found.map(|captures| captures[1].trim().to_string()).collect()
+            found
+                .map(|captures| captures[1].trim().to_string())
+                .collect()
         };
         let is_source = path.extension().is_some_and(|extension| extension == "rs");
         let mut details = json!({
@@ -95,7 +97,12 @@ fn read_within(entry: &Path, root: &Path, budget: usize) -> Value {
                 .map(|text| clip(text, 500))
                 .collect();
             directives.extend(captured(&patterns.directive));
-            notes.extend(patterns.note.find_iter(included).map(|m| m.as_str().to_string()));
+            notes.extend(
+                patterns
+                    .note
+                    .find_iter(included)
+                    .map(|m| m.as_str().to_string()),
+            );
         } else if path.ends_with("Cargo.toml") {
             config = manifest_settings(included);
         }
@@ -348,20 +355,38 @@ impl Kite {
         let dir = TempDir::new();
         let found = read_source(&project(&dir), dir.path());
         assert_eq!(found["entry"], "src/main.rs");
-        let files: Vec<_> = found["files"].as_object().unwrap().keys().cloned().collect();
+        let files: Vec<_> = found["files"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
         assert_eq!(
             files,
-            ["src/main.rs", "src/wind/mod.rs", "src/wind/gust.rs", "src/big.rs", "Cargo.toml"]
+            [
+                "src/main.rs",
+                "src/wind/mod.rs",
+                "src/wind/gust.rs",
+                "src/big.rs",
+                "Cargo.toml"
+            ]
         );
         assert_eq!(
             found["directives"],
-            json!(["goal: the kite stays up", "never touch the string", "gusts are fine"])
+            json!([
+                "goal: the kite stays up",
+                "never touch the string",
+                "gusts are fine"
+            ])
         );
         assert_eq!(found["notes"], json!(["    // TODO: check the wind"]));
         assert_eq!(found["config"], json!({"focus": "\"height\""}));
         let main = &found["files"]["src/main.rs"];
         assert_eq!(main["docstring"], "Fly a kite.\nSecond line.");
-        assert_eq!(main["imports"], json!(["wind", "std::sync::Mutex", "wind::gust"]));
+        assert_eq!(
+            main["imports"],
+            json!(["wind", "std::sync::Mutex", "wind::gust"])
+        );
         assert_eq!(
             main["outline"],
             json!([
@@ -383,17 +408,33 @@ impl Kite {
         assert_eq!(found["files"]["src/wind/mod.rs"]["text"], "pub m");
         assert_eq!(
             found["truncated"],
-            json!(["src/wind/mod.rs", "src/wind/gust.rs", "src/big.rs", "Cargo.toml"])
+            json!([
+                "src/wind/mod.rs",
+                "src/wind/gust.rs",
+                "src/big.rs",
+                "Cargo.toml"
+            ])
         );
     }
 
     #[test]
     fn a_goal_directive_is_the_goal() {
         let goal = |texts: &[&str]| {
-            directive_goal(&texts.iter().map(|text| text.to_string()).collect::<Vec<_>>())
+            directive_goal(
+                &texts
+                    .iter()
+                    .map(|text| text.to_string())
+                    .collect::<Vec<_>>(),
+            )
         };
-        assert_eq!(goal(&["goal: win", "x is fair game"]).as_deref(), Some("win"));
-        assert_eq!(goal(&["Goal - win", "goal: fast"]).as_deref(), Some("win; fast"));
+        assert_eq!(
+            goal(&["goal: win", "x is fair game"]).as_deref(),
+            Some("win")
+        );
+        assert_eq!(
+            goal(&["Goal - win", "goal: fast"]).as_deref(),
+            Some("win; fast")
+        );
         assert_eq!(goal(&["goals are good", "goal:"]), None);
     }
 

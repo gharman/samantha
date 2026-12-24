@@ -251,11 +251,7 @@ mod active {
     /// # Safety
     /// The contract of writev(2).
     #[no_mangle]
-    pub unsafe extern "C" fn writev(
-        fd: c_int,
-        parts: *const libc::iovec,
-        count: c_int,
-    ) -> isize {
+    pub unsafe extern "C" fn writev(fd: c_int, parts: *const libc::iovec, count: c_int) -> isize {
         let written = real_writev(fd, parts, count);
         if written > 0 && watched(fd) {
             let saved = *errno();
@@ -392,7 +388,10 @@ mod active {
                 assert_eq!(take(&mut buffer), Some(1 + (round % 2) as i32));
                 assert_eq!(buffer, text.as_bytes());
             }
-            assert!(RING.head.load(Ordering::Relaxed) > 2 * CAPACITY, "it wrapped");
+            assert!(
+                RING.head.load(Ordering::Relaxed) > 2 * CAPACITY,
+                "it wrapped"
+            );
             assert_eq!(take(&mut buffer), None);
 
             let long = vec![b'y'; PIECE + 10];
@@ -442,7 +441,10 @@ mod active {
                 }
                 std::thread::yield_now();
             }
-            assert!(seen + dropped() / 3 >= 2_000, "every record is seen or counted");
+            assert!(
+                seen + dropped() / 3 >= 2_000,
+                "every record is seen or counted"
+            );
         }
     }
 }

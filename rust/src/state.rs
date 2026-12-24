@@ -90,8 +90,7 @@ struct Inner {
 
 impl Journal {
     pub(crate) fn new(root: &Path, run_id: Option<String>) -> Self {
-        let run_id =
-            run_id.unwrap_or_else(|| format!("{}-{}", compact_now(), std::process::id()));
+        let run_id = run_id.unwrap_or_else(|| format!("{}-{}", compact_now(), std::process::id()));
         Self {
             path: root.join(format!("journal-{run_id}.jsonl")),
             run_id,

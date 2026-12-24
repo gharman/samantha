@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "../tests/support/model.rs"]
+pub(crate) mod model;
+
 pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {

@@ -137,7 +137,15 @@ impl LiveMap {
                     steps: Vec::new(),
                 };
                 let path = format!("static:{}", item.path);
-                self.expand(self.root(item), path, location, 0, &access, limit, &mut found);
+                self.expand(
+                    self.root(item),
+                    path,
+                    location,
+                    0,
+                    &access,
+                    limit,
+                    &mut found,
+                );
             }
         }
         found
@@ -170,7 +178,11 @@ impl LiveMap {
     }
 
     fn at(&self, location: &Location, exclusive: bool, work: Work) -> Result<(), String> {
-        let item = self.info.statics.get(location.root).ok_or("no such static")?;
+        let item = self
+            .info
+            .statics
+            .get(location.root)
+            .ok_or("no such static")?;
         let access = Access {
             exclusive,
             wait: OPERATION_WAIT,
@@ -497,17 +509,23 @@ impl LiveMap {
             Kind::Choice(choices, size) => {
                 let bits = read_bits(place, size)?;
                 let mask = u64::MAX >> (64 - 8 * size.clamp(1, 8));
-                let found = choices.iter().find(|(_, value)| *value as u64 & mask == bits);
+                let found = choices
+                    .iter()
+                    .find(|(_, value)| *value as u64 & mask == bits);
                 found.map(|(name, _)| Scalar::Str(name.clone()))
             }
             Kind::Text if place.state != State::Racy => {
                 // SAFETY: the type is exactly alloc::string::String, made by the same
                 // compiler and standard library, and it does not change now.
-                Some(Scalar::Str(unsafe { &*(place.address as *const String) }.clone()))
+                Some(Scalar::Str(
+                    unsafe { &*(place.address as *const String) }.clone(),
+                ))
             }
             Kind::StaticText if place.state != State::Racy => {
                 // SAFETY: as above, for a &str.
-                Some(Scalar::Str(unsafe { *(place.address as *const &str) }.to_string()))
+                Some(Scalar::Str(
+                    unsafe { *(place.address as *const &str) }.to_string(),
+                ))
             }
             _ => None,
         }
@@ -632,9 +650,7 @@ impl LiveMap {
 
     fn field(&self, ty: TypeId, name: &str) -> Option<Field> {
         match &self.info.types[ty] {
-            Type::Struct { fields, .. } => {
-                fields.iter().find(|field| field.name == name).cloned()
-            }
+            Type::Struct { fields, .. } => fields.iter().find(|field| field.name == name).cloned(),
             _ => None,
         }
     }
@@ -733,18 +749,29 @@ impl LiveMap {
     /// The types of the standard library that Samantha enters.
     fn library_kind(&self, ty: TypeId, name: &str, size: u64) -> Option<Kind<'_>> {
         let is = |prefixes: &[&str]| prefixes.iter().any(|prefix| name.starts_with(prefix));
-        if is(&["std::sync::poison::mutex::Mutex<", "std::sync::mutex::Mutex<"]) {
+        if is(&[
+            "std::sync::poison::mutex::Mutex<",
+            "std::sync::mutex::Mutex<",
+        ]) {
             return self.unwrap(ty, "data").map(Kind::Mutex);
         }
-        if is(&["std::sync::poison::rwlock::RwLock<", "std::sync::rwlock::RwLock<"]) {
+        if is(&[
+            "std::sync::poison::rwlock::RwLock<",
+            "std::sync::rwlock::RwLock<",
+        ]) {
             return self.unwrap(ty, "data").map(Kind::RwLock);
         }
-        if is(&["std::sync::lazy_lock::LazyLock<", "std::sync::once_lock::OnceLock<"]) {
+        if is(&[
+            "std::sync::lazy_lock::LazyLock<",
+            "std::sync::once_lock::OnceLock<",
+        ]) {
             let once = self.field(ty, "once")?;
             if !self.info.name(once.ty).ends_with("::Once") {
                 return None;
             }
-            let data = self.unwrap(ty, "data").or_else(|| self.unwrap(ty, "value"))?;
+            let data = self
+                .unwrap(ty, "data")
+                .or_else(|| self.unwrap(ty, "value"))?;
             return Some(Kind::Once(once.offset, data));
         }
         if let Some(rest) = name.strip_prefix("core::sync::atomic::Atomic") {
@@ -1058,8 +1085,15 @@ mod tests {
         static MAP: OnceLock<Option<LiveMap>> = OnceLock::new();
         // Keep every static in the program.
         let _ = ONCE.get_or_init(|| Arc::new(Mutex::new(3)));
-        let _ = (LAZY.read().unwrap().common, NEVER.get(), std::hint::black_box(PLAIN));
-        let _ = (&TABLE, &POISONED, &BUSY, &COLD).0.read().map(|table| table.is_some());
+        let _ = (
+            LAZY.read().unwrap().common,
+            NEVER.get(),
+            std::hint::black_box(PLAIN),
+        );
+        let _ = (&TABLE, &POISONED, &BUSY, &COLD)
+            .0
+            .read()
+            .map(|table| table.is_some());
         unsafe { RAW = std::hint::black_box(3) };
         MAP.get_or_init(|| {
             let started = Instant::now();
@@ -1133,7 +1167,9 @@ mod tests {
         assert_eq!(entry("NEVER").preview, "<not initialized yet>");
 
         let preview = |field: &str| entry(&format!("LAZY/{field}")).preview;
-        assert!(entry("LAZY").preview.starts_with("Weights { padding: [0, 0,"));
+        assert!(entry("LAZY")
+            .preview
+            .starts_with("Weights { padding: [0, 0,"));
         assert_eq!(preview("maybe"), "Some(3)");
         assert_eq!(preview("nothing"), "None");
         assert_eq!(preview("tags"), "[0.5, 1.5]");
@@ -1161,9 +1197,18 @@ mod tests {
         assert_eq!((held.common, held.rare), (4.25, 0.1f32));
         assert_eq!(held.name, "a much longer name than before");
         assert_eq!((held.level, held.letter), (Difficulty::Hard, '\u{e9}'));
-        assert_eq!((held.tags[1], held.maybe, *held.boxed), (9.0, Some(0), -300));
+        assert_eq!(
+            (held.tags[1], held.maybe, *held.boxed),
+            (9.0, Some(0), -300)
+        );
         assert_eq!((held.pair, *held.shared), ((-2, true), 11));
-        assert!(matches!(held.shape, Shape::Box { width: 2, height: -30 }));
+        assert!(matches!(
+            held.shape,
+            Shape::Box {
+                width: 2,
+                height: -30
+            }
+        ));
         drop(held);
         assert_eq!(
             set("LAZY/level", text("Brutal")),
@@ -1216,7 +1261,9 @@ mod tests {
         .join();
         let found = entry("POISONED");
         assert_eq!((found.preview.as_str(), found.mutable), ("1", false));
-        assert!(set("POISONED", Scalar::Int(2)).unwrap_err().contains("poisoned"));
+        assert!(set("POISONED", Scalar::Int(2))
+            .unwrap_err()
+            .contains("poisoned"));
     }
 
     #[test]

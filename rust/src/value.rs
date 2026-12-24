@@ -168,8 +168,14 @@ mod tests {
             u32::from_scalar(&Scalar::Float(2.5)),
             Err("2.5 is not a u32".into())
         );
-        assert_eq!(u8::from_scalar(&Scalar::Int(256)), Err("256 is not a u8".into()));
-        assert_eq!(u8::from_scalar(&Scalar::Int(-1)), Err("-1 is not a u8".into()));
+        assert_eq!(
+            u8::from_scalar(&Scalar::Int(256)),
+            Err("256 is not a u8".into())
+        );
+        assert_eq!(
+            u8::from_scalar(&Scalar::Int(-1)),
+            Err("-1 is not a u8".into())
+        );
         assert_eq!(f64::from_scalar(&Scalar::Int(3)), Ok(3.0));
         assert!(f64::from_scalar(&Scalar::Bool(true)).is_err());
         assert!(bool::from_scalar(&Scalar::Int(1)).is_err());

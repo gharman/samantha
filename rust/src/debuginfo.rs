@@ -221,8 +221,8 @@ fn load_bias() -> u64 {
         _: libc::size_t,
         data: *mut libc::c_void,
     ) -> libc::c_int {
-        // The first object is the program itself.
-        *data.cast::<u64>() = (*info).dlpi_addr as u64;
+        // The first object is the program itself. The address has the size of a pointer.
+        *data.cast::<u64>() = u64::try_from((*info).dlpi_addr).unwrap_or(0);
         1
     }
     let mut bias = 0u64;
@@ -280,8 +280,9 @@ impl Symbols {
             .sections()
             .filter(|section| match section.flags() {
                 object::SectionFlags::Elf { sh_flags } => {
-                    let relocated_then_read_only =
-                        section.name().is_ok_and(|name| name.starts_with(".data.rel.ro"));
+                    let relocated_then_read_only = section
+                        .name()
+                        .is_ok_and(|name| name.starts_with(".data.rel.ro"));
                     sh_flags & u64::from(object::elf::SHF_WRITE) != 0 && !relocated_then_read_only
                 }
                 _ => section
@@ -349,7 +350,9 @@ impl<'r> Builder<'r> {
         let mut elsewhere: Vec<usize> = Vec::new();
         let mut units = dwarf.units();
         while let Ok(Some(header)) = units.next() {
-            let Ok(unit) = dwarf.unit(header) else { continue };
+            let Ok(unit) = dwarf.unit(header) else {
+                continue;
+            };
             if self.of_project(&unit) {
                 let unit = unit.unit_ref(&dwarf);
                 self.unit(unit, Some((symbols, by_symbol)), &mut elsewhere)
@@ -371,7 +374,9 @@ impl<'r> Builder<'r> {
                 let start = header.offset().as_debug_info_offset().map_or(0, |o| o.0);
                 let range = start..start + header.length_including_self();
                 if wanted.iter().any(|offset| range.contains(offset)) {
-                    let Ok(unit) = dwarf.unit(header) else { continue };
+                    let Ok(unit) = dwarf.unit(header) else {
+                        continue;
+                    };
                     self.unit(unit.unit_ref(&dwarf), None, &mut elsewhere)
                         .map_err(|error| error.to_string())?;
                 }
@@ -382,7 +387,9 @@ impl<'r> Builder<'r> {
 
     /// Units say in which folder the compiler ran and which file it compiled.
     fn of_project(&self, unit: &gimli::Unit<Slice>) -> bool {
-        let folder = unit.comp_dir.map(|text| text.to_string_lossy().into_owned());
+        let folder = unit
+            .comp_dir
+            .map(|text| text.to_string_lossy().into_owned());
         let name = unit.name.map(|text| text.to_string_lossy().into_owned());
         let Some(name) = name else { return false };
         let file = name.split("/@/").next().unwrap_or_default();
@@ -625,8 +632,7 @@ impl<'r> Builder<'r> {
         let Some(path) = path else { return Ok(()) };
         // Exactly one fixed address: not a local, a thread-local, or a static that the
         // optimizer split in pieces.
-        let Some(AttributeValue::Exprloc(expression)) =
-            entry.attr_value(gimli::DW_AT_location)?
+        let Some(AttributeValue::Exprloc(expression)) = entry.attr_value(gimli::DW_AT_location)?
         else {
             return Ok(());
         };
@@ -642,7 +648,9 @@ impl<'r> Builder<'r> {
         let linkage = attr_text(&unit, entry, gimli::DW_AT_linkage_name)?;
         let symbol = linkage.and_then(|name| {
             let names = [name.clone(), format!("_{name}")];
-            names.iter().find_map(|name| symbols.by_name.get(name).copied())
+            names
+                .iter()
+                .find_map(|name| symbols.by_name.get(name).copied())
         });
         let address = match (by_symbol, symbol) {
             (true, Some(symbol)) => symbol,
@@ -659,7 +667,10 @@ impl<'r> Builder<'r> {
             path,
             address,
             ty,
-            writable: symbols.writable.iter().any(|range| range.contains(&address)),
+            writable: symbols
+                .writable
+                .iter()
+                .any(|range| range.contains(&address)),
         });
         Ok(())
     }
@@ -679,7 +690,9 @@ fn attr_text<'a>(
     let Some(value) = entry.attr_value(name)? else {
         return Ok(None);
     };
-    Ok(Some(unit.attr_string(value)?.to_string_lossy().into_owned()))
+    Ok(Some(
+        unit.attr_string(value)?.to_string_lossy().into_owned(),
+    ))
 }
 
 fn constant(entry: &Entry, name: gimli::DwAt) -> Result<Option<i128>, gimli::Error> {
@@ -730,7 +743,9 @@ fn declared_in<'a>(
     let text = |value| -> Result<String, gimli::Error> {
         Ok(unit.attr_string(value)?.to_string_lossy().into_owned())
     };
-    let folder = unit.comp_dir.map(|text| text.to_string_lossy().into_owned());
+    let folder = unit
+        .comp_dir
+        .map(|text| text.to_string_lossy().into_owned());
     let mut path = PathBuf::from(folder.unwrap_or_default());
     if let Some(directory) = file.directory(header) {
         path.push(text(directory)?);

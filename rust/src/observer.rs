@@ -185,9 +185,15 @@ mod tests {
 
     #[test]
     fn lines_are_joined_and_split() {
-        assert_eq!(lines(&[b"lo", b"ss: 1\nacc", b": 2\n"]), ["loss: 1", "acc: 2"]);
+        assert_eq!(
+            lines(&[b"lo", b"ss: 1\nacc", b": 2\n"]),
+            ["loss: 1", "acc: 2"]
+        );
         assert_eq!(lines(&[b"no line end"]), [""; 0]);
-        assert_eq!(lines(&[b"dos\r\n", b"\rstep 1\rstep 2\n"]), ["dos", "step 2"]);
+        assert_eq!(
+            lines(&[b"dos\r\n", b"\rstep 1\rstep 2\n"]),
+            ["dos", "step 2"]
+        );
         assert_eq!(
             lines(&[b"\x1b[32m INFO\x1b[0m app: \x1b[3mloss\x1b[0m\x1b[2m=\x1b[0m0.5\n"]),
             [" INFO app: loss=0.5"]

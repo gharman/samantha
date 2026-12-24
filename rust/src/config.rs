@@ -114,8 +114,7 @@ impl Config {
             DEFAULT_ACT_MAX_ROUNDS as f64,
             true,
         ) as i64;
-        let mut autonomy_dwell =
-            number("SAMANTHA_AUTONOMY_DWELL", DEFAULT_AUTONOMY_DWELL, false);
+        let mut autonomy_dwell = number("SAMANTHA_AUTONOMY_DWELL", DEFAULT_AUTONOMY_DWELL, false);
         let mut trigger_dwell = number(
             "SAMANTHA_AUTONOMY_TRIGGER_DWELL",
             DEFAULT_TRIGGER_DWELL,
@@ -336,7 +335,11 @@ mod tests {
         assert!(!read_dotenv(&root.path().join(".env")).contains_key("DATABASE_URL"));
 
         let found = config(&[("OPENAI_API_KEY", "sk-env")], root.path(), cwd.path());
-        assert_eq!(found.api_key.as_deref(), Some("sk-env"), "the environment wins");
+        assert_eq!(
+            found.api_key.as_deref(),
+            Some("sk-env"),
+            "the environment wins"
+        );
         assert_eq!(found.key_source, "process environment");
 
         let nested = root.path().join("nested");

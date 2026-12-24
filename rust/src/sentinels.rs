@@ -175,7 +175,9 @@ mod tests {
         assert!(!events[0].is_failure());
         let events = sentinels.inspect_line("thread 'main' (7) panicked at src/main.rs:3:5:");
         assert!(events[0].is_failure());
-        assert!(sentinels.inspect_line("INFO terror averted, no warnings").is_empty());
+        assert!(sentinels
+            .inspect_line("INFO terror averted, no warnings")
+            .is_empty());
     }
 
     #[test]

@@ -26,4 +26,9 @@ sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [workspace]
-members = ["."]
+members = [".", "tests/host"]
+default-members = ["."]
+
+# The end-to-end tests change a static that only the debug information describes.
+[profile.release.package.samantha-host-program]
+debug = true

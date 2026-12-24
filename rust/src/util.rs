@@ -8,7 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Lock a mutex and ignore poison: a panic on one of Samantha's threads must not
 /// spread to the others.
 pub(crate) fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Seconds since the epoch.
@@ -22,7 +24,10 @@ pub(crate) fn now() -> f64 {
 /// (year, month, day, hour, minute, second, microsecond) in UTC.
 fn utc(micros: u128) -> (i64, u32, u32, u32, u32, u32, u32) {
     let seconds = (micros / 1_000_000) as i64;
-    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400) as u32);
+    let (days, rest) = (
+        seconds.div_euclid(86_400),
+        seconds.rem_euclid(86_400) as u32,
+    );
     // Howard Hinnant's civil_from_days.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -157,6 +162,9 @@ mod tests {
     #[test]
     fn a_panic_becomes_an_error() {
         assert_eq!(guarded(|| 3), Ok(3));
-        assert_eq!(guarded(|| panic!("no")), Err::<(), _>("panicked: no".into()));
+        assert_eq!(
+            guarded(|| panic!("no")),
+            Err::<(), _>("panicked: no".into())
+        );
     }
 }

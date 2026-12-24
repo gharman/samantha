@@ -14,8 +14,7 @@ const REFERENCE_WORDS: [&str; 5] = ["ceiling", "target", "expected", "budget", "
 /// Non-finite values need a word boundary after them. Without it `level: info` is
 /// inf and `user: nancy` is nan, and each wakes the nan-inf sentinel and ends the
 /// until_failure changes. The Python version has no boundary here.
-const NUMBER: &str =
-    r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|[-+]?(?:infinity|inf|nan)\b";
+const NUMBER: &str = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|[-+]?(?:infinity|inf|nan)\b";
 
 struct Patterns {
     pair: Regex,
@@ -51,7 +50,11 @@ fn matches(pattern: &Regex, line: &str) -> Vec<(String, f64)> {
     let mut from = 0;
     while let Some(captures) = pattern.captures_at(line, from) {
         let name = captures.name("name").expect("named group");
-        if line[..name.start()].chars().next_back().is_some_and(in_token) {
+        if line[..name.start()]
+            .chars()
+            .next_back()
+            .is_some_and(in_token)
+        {
             // Inside a token (a hash, base64): go on after the whole token, so that
             // a long one is not scanned again from each of its characters.
             let rest = &line[name.start()..];
@@ -106,7 +109,8 @@ impl MetricStore {
                 value,
                 SERIES_LENGTH,
             );
-            self.last_line.insert(name.clone(), clip(line, 300).to_string());
+            self.last_line
+                .insert(name.clone(), clip(line, 300).to_string());
             let mut item = json!({"series": name, "value": number(value)});
             if let Some(reference) = reference {
                 item["reference"] = number(reference);
@@ -167,10 +171,19 @@ mod tests {
             ("loss = Infinity,", 1.0),
             ("loss inf", 1.0),
         ] {
-            assert_eq!(series(line), [("loss".into(), sign * f64::INFINITY)], "{line}");
+            assert_eq!(
+                series(line),
+                [("loss".into(), sign * f64::INFINITY)],
+                "{line}"
+            );
         }
         for line in ["loss: NaN", "loss=nan, step=1", "loss nan"] {
-            assert!(series(line).iter().any(|(name, v)| name == "loss" && v.is_nan()), "{line}");
+            assert!(
+                series(line)
+                    .iter()
+                    .any(|(name, v)| name == "loss" && v.is_nan()),
+                "{line}"
+            );
         }
     }
 
@@ -189,7 +202,10 @@ mod tests {
         ] {
             let mut store = MetricStore::default();
             assert!(store.ingest(line).is_empty(), "{line}");
-            assert!(store.series.is_empty() && store.references.is_empty(), "{line}");
+            assert!(
+                store.series.is_empty() && store.references.is_empty(),
+                "{line}"
+            );
         }
         // A name can have two words, as in the Python version.
         assert_eq!(series("level: info loss: 0.5"), [("info.loss".into(), 0.5)]);

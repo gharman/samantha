@@ -92,7 +92,9 @@ impl Exposure {
         let mut exposure = Self {
             name: name.to_string(),
             type_name: T::NAME,
-            bounds: bounds.0.map(|(low, high)| (low.to_scalar(), high.to_scalar())),
+            bounds: bounds
+                .0
+                .map(|(low, high)| (low.to_scalar(), high.to_scalar())),
             start: None,
             getter: Box::new(move || get().to_scalar()),
             setter: Box::new(move |value| {
@@ -174,7 +176,9 @@ pub struct Args {
 impl Args {
     /// An argument by its name, or by its position when it has no name in the call.
     pub fn get(&self, position: usize, name: &str) -> Option<&Value> {
-        self.named.get(name).or_else(|| self.positional.get(position))
+        self.named
+            .get(name)
+            .or_else(|| self.positional.get(position))
     }
 }
 
@@ -248,7 +252,10 @@ mod tests {
             knob.set(&Scalar::Int(601)),
             Err("601 is outside declared bounds (22, 600)".into())
         );
-        assert_eq!(knob.set(&Scalar::Float(60.5)), Err("60.5 is not a u32".into()));
+        assert_eq!(
+            knob.set(&Scalar::Float(60.5)),
+            Err("60.5 is not a u32".into())
+        );
         assert_eq!(ODDS.load(Ordering::SeqCst), 195);
         assert_eq!(knob.start, Some(Scalar::Int(60)));
         assert_eq!(knob.numbers(), Some((195.0, 60.0)));
