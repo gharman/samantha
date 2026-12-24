@@ -457,9 +457,16 @@ permissions. The project ID is a hash of the project root path. The files:
 
 ## The demos in detail
 
-`python demo.py NAME` runs a demo from the repository root. It checks the
-Python version, the demo packages, and the key (from `.env` or the
-environment). Then it starts the demo with `SAMANTHA=act`,
+`samantha-demo NAME` (or `python -m samantha.demo NAME`) runs a demo. It checks the
+demo packages and the model settings (from `.env` in the current folder, or the
+environment). Then it copies the demo's files to
+`~/.samantha/demos/<version>/examples/` and runs them there, because Samantha does
+not treat code in `site-packages` as your program. Files that are already there are
+not replaced, so you can edit a demo and run it again; delete the folder to get the
+original back. In a git checkout there is no copy: `samantha-demo NAME` and
+`python demo.py NAME` run the files in `examples/`.
+
+It starts the demo with `SAMANTHA=act`,
 `SAMANTHA_AUTONOMY=goal` (`--wait`: `SAMANTHA_AUTONOMY=off`), and
 `SAMANTHA_AUTONOMY_DWELL=90`. For the aliens demo (not with `--wait`) it also
 sets `SAMANTHA_AUTONOMY_TRIGGER=^too hard\b`,
@@ -598,9 +605,14 @@ extra.
 `tests/stories/` has the demos as unattended stories with a scripted model
 (text that starts with "(scripted model)") and, for the game, a scripted
 player. Only the tests use them; they are not a way to run the demos without
-a key. `RUN_EXAMPLE_STORIES=1` runs them (about 3 minutes). The aliens story
+a key. `RUN_EXAMPLE_STORIES=1` runs them, once for each model provider's protocol
+(about 7 minutes; with pytest-xdist and `-n 4`, about 2). The aliens story
 has a mode in which the player is not hit after Samantha's first change
 (`--dodge`), to test the "too easy" lines.
+
+`tests/test_package.py` installs a built wheel in a clean venv and runs both demos
+and the chat from it. It needs `SAMANTHA_WHEEL`; [RELEASING.md](RELEASING.md) has
+the commands and the release steps.
 
 ## Platform notes
 

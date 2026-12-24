@@ -4,12 +4,20 @@ build-backend = "hatchling.build"
 
 [project]
 name = "samantha"
-version = "0.1.0"
+dynamic = ["version"]  # __version__ in src/samantha/__init__.py
 description = "Samantha lives inside your Python program."
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}
 authors = [{name = "Greg Harman"}]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
 dependencies = ["httpx>=0.27"]
 
 [project.urls]
@@ -17,16 +25,29 @@ Homepage = "https://github.com/gharman/samantha"
 Repository = "https://github.com/gharman/samantha"
 
 [project.optional-dependencies]
-# The two demos (python demo.py aliens|training). pygame-ce, not pygame:
+# The two demos (samantha-demo aliens|training). pygame-ce, not pygame:
 # pygame-ce publishes wheels for current CPython releases, so nothing is built.
 demos = ["pygame-ce>=2.5.2", "numpy>=2.1", "matplotlib>=3.9"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
 samantha = "samantha.cli:main"
+samantha-demo = "samantha.demo:main"
+
+[tool.hatch.version]
+path = "src/samantha/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/samantha"]
+
+# The demo files, as data (samantha/demo.py copies them out and runs the copy).
+# The same list as FILES in samantha/demo.py.
+[tool.hatch.build.targets.wheel.force-include]
+"examples/aliens/play.py" = "samantha/_demos/examples/aliens/play.py"
+"examples/aliens/game/aliens.py" = "samantha/_demos/examples/aliens/game/aliens.py"
+"examples/aliens/game/pyproject.toml" = "samantha/_demos/examples/aliens/game/pyproject.toml"
+"examples/training-run/distill/train.py" = "samantha/_demos/examples/training-run/distill/train.py"
+"examples/training-run/distill/pyproject.toml" = "samantha/_demos/examples/training-run/distill/pyproject.toml"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

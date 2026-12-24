@@ -65,7 +65,8 @@ def test_demo_without_a_key_says_where_to_put_it(tmp_path: Path) -> None:
     # demo.py reads .env from the repository root; a developer may have one
     # there, so copy demo.py to a directory with no .env.
     _needs("pygame")
-    (tmp_path / "demo.py").write_text((REPO / "demo.py").read_text())
+    for name in ("demo.py", ".env.example"):
+        (tmp_path / name).write_text((REPO / name).read_text())
     result = _run(tmp_path, ["demo.py", "aliens"], tmp_path)
     assert result.returncode == 2, result.stdout + result.stderr
     assert "No model for Samantha: set OPENAI_API_KEY or ANTHROPIC_API_KEY" in result.stdout
@@ -83,11 +84,8 @@ STATUS = "1.0 hits per minute (last minute of play) · in the fun band (0.5-2)"
 
 
 def test_demo_settings_too_hard_and_too_easy_lines_only_in_the_aliens_demo() -> None:
-    sys.path.insert(0, str(REPO))
-    try:
-        import demo
-    finally:
-        sys.path.remove(str(REPO))
+    from samantha import demo
+
     aliens = demo.settings("aliens")
     assert aliens["SAMANTHA_AUTONOMY"] == "goal"
     miss, slack = aliens["SAMANTHA_AUTONOMY_TRIGGER"], aliens["SAMANTHA_AUTONOMY_SLACK"]

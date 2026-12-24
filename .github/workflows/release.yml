@@ -1,0 +1,79 @@
+# Build, test, and publish a release. docs/RELEASING.md has the steps.
+#
+# A tag "v1.2.3" publishes to PyPI by trusted publishing (OpenID Connect): there is
+# no PyPI token in this repository. A run started by hand builds and tests, and
+# publishes nothing.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: The tag is the version in the package
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/samantha/__init__.py)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but __version__ is $version"
+            exit 1
+          fi
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: python -m pip install -e ".[demos,dev]"
+      # The unit tests, and then the wheel in a clean venv: both demos and the chat.
+      - run: SAMANTHA_WHEEL="$(ls dist/*.whl)" python -m pytest -q
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-latest
+    # The name must match the trusted publisher on PyPI. Required reviewers on this
+    # environment make a release wait for approval.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/samantha/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
