@@ -344,3 +344,13 @@ def test_training_story_chat_path(tmp_path: Path, provider: str) -> None:
                             str(tmp_path / "out")], tmp_path, timeout=600)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout
+
+
+@stories
+@pytest.mark.skipif(not hasattr(sys, "remote_exec"), reason="attach needs Python 3.14")
+def test_attach_story(tmp_path: Path) -> None:
+    _needs("numpy")
+    result = _run(STORIES, ["attach_story.py", "--out", str(tmp_path / "out")], tmp_path,
+                  timeout=300)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FAIL" not in result.stdout

@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections import deque
+from pathlib import Path
 from typing import Any
 
 from .logtap import LogTap, StreamTap
 from .metrics import MetricStore
+
+# How much of a log file she reads for history (samantha attach --log).
+HISTORY_BYTES = 512 * 1024
 
 
 class Observer:
@@ -56,8 +61,36 @@ class Observer:
             self.disabled = True
 
     def stop(self) -> None:
+        self.disabled = True
         self.logtap.stop()
         self.streamtap.stop()
+
+    def read_history(self, path: Path) -> int:
+        """Take in the end of a log file: what the program printed before she came.
+        The numbers count as earlier points of their series; the lines wake nobody.
+        Returns the number of lines."""
+        with path.open("rb") as stream:
+            size = stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, size - HISTORY_BYTES))
+            text = stream.read().decode("utf-8", errors="replace")
+        lines = text.splitlines()
+        if size > HISTORY_BYTES:
+            del lines[:1]  # it starts in the middle of a line
+        lines = [line[:2_000] for line in lines if line.strip()]
+        for line in lines:
+            found = self.metrics.ingest(line)
+            with self._recent_lock:
+                self.seq += 1
+                self.recent.append(
+                    {"source": "log file", "text": line, "metrics": found, "seq": self.seq}
+                )
+        self.journal.write(
+            "observation",
+            source="log file",
+            payload={"path": str(path), "lines": len(lines),
+                     "series": sorted(self.metrics.series)[:100]},
+        )
+        return len(lines)
 
     def recent_snapshot(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._recent_lock:

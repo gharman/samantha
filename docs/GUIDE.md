@@ -9,6 +9,7 @@ and the two demos, see the [README](../README.md).
 - [Tell Samantha what you want](#tell-samantha-what-you-want)
 - [Modes and autonomy](#modes-and-autonomy)
 - [Talk to Samantha](#talk-to-samantha)
+- [Start her in a running program](#start-her-in-a-running-program)
 - [Show Samantha's messages in your own program](#show-samanthas-messages-in-your-own-program)
 - [What Samantha can change, and the limits](#what-samantha-can-change-and-the-limits)
 - [Memory and the journal](#memory-and-the-journal)
@@ -329,8 +330,8 @@ Type questions or requests in your own words. In act mode a request can change
 the program; the reply starts with a receipt
 (`Applied runtime intervention ...`, one `✓` line per verified change).
 Commands: `/goal [text]`, `/resolve` (list open flags), `/resolve <id>` or
-`/resolve all` (close flags), `revert all`, and `bye`. Findings that came since
-your last message come first, as `⚑` lines.
+`/resolve all` (close flags), `revert all`, `leave`, and `bye`. Findings that came
+since your last message come first, as `⚑` lines.
 
 `revert all` (or `undo everything`) brings back the values from before Samantha's
 first open change, newest change first. It uses no model call and does not wait
@@ -339,10 +340,59 @@ reply lists what is reverted, what could not be, and what has no inverse (an
 `append`, an `enqueue`, or a call that already ran). With
 `SAMANTHA_AUTONOMY=goal` she can act again later.
 
+`bye` closes only your terminal's chat. `leave` takes Samantha out of the program,
+which keeps running. `samantha detach PID` does the same with no chat. She removes
+her output and log taps, her threads, and her socket. Values that she changed stay as
+they are. She undoes the changes that cannot work without her: interceptors and
+output rewrites (they run her code), and `temporary` and `until_failure` changes
+(nobody would be there to undo them). The reply lists both. To go back to the values
+from before her first change, type `revert all` first.
+
 The prompt has arrow-key history (the last 1,000 lines, in
 `~/.samantha/cli-history`). If the program exits, the chat goes on in detached
 mode: Samantha uses her memory, but she cannot see or change a live process,
 and she says so.
+
+## Start her in a running program
+
+With Python 3.14 or newer, Samantha can go into a program that is already running and
+that never heard of her:
+
+```console
+samantha attach 1234
+SAMANTHA=act samantha attach 1234 --log train.log
+```
+
+After that she is the same resident as with `import samantha`: the same observer,
+journal, chat, and modes. `samantha detach 1234` takes her out again.
+
+- Her settings come from your terminal: the environment, and `.env` in the current
+  folder. A setting that you do not give comes from the program's own environment and
+  `.env`. The model settings go together: if you give a key, a provider, a model, or a
+  base URL, the program's model settings do not count. The default mode is `advise`.
+- Your key goes to the program in a file that only you can read. The program deletes
+  it when it reads it, and the key does not get into the program's environment.
+- She did not see what the program printed before she came. She reads the source and
+  the live state (frames, modules, objects). `--log PATH` also gives her the last
+  512 KB of a log file: its numbers count as earlier points of each metric. The end of
+  that file goes to the model, like the program's other output.
+
+What it needs:
+
+- Python 3.14 or newer, the same minor version for `samantha` and for the program. In
+  Python 3.12 and 3.13, put `import samantha` in the program and start it again.
+- The `samantha` package in the program's own environment. If it is not there, the
+  error message has the install line; the program does not have to stop for that.
+- The program runs as your user, and it was not started with
+  `PYTHON_DISABLE_REMOTE_DEBUG` or `-X disable-remote-debug`.
+- The permission of the system. macOS asks for root, and so does Linux when
+  `kernel.yama.ptrace_scope` is 1 (Ubuntu's default). The error message has the `sudo`
+  line. `samantha` uses root only to reach the program; Samantha herself runs in the
+  program, as the program's user.
+
+She starts when the program's main thread runs Python code. If it is in a long sleep
+or in C code, `samantha attach` waits up to 60 s (`--wait SECONDS`), then gives up, and
+she does not start later.
 
 ## Show Samantha's messages in your own program
 
@@ -609,6 +659,9 @@ a key. `RUN_EXAMPLE_STORIES=1` runs them, once for each model provider's protoco
 (about 7 minutes; with pytest-xdist and `-n 4`, about 2). The aliens story
 has a mode in which the player is not hit after Samantha's first change
 (`--dodge`), to test the "too easy" lines.
+
+`tests/stories/attach_story.py` (Python 3.14) starts the training demo without
+Samantha, attaches her at round 20, and takes her out after her change.
 
 `tests/test_package.py` installs a built wheel in a clean venv and runs both demos
 and the chat from it. It needs `SAMANTHA_WHEEL`; [RELEASING.md](RELEASING.md) has

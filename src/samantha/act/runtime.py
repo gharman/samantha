@@ -72,6 +72,8 @@ class InterventionGroup:
 
 
 DEFAULT_TEMPORARY_S = 120.0
+# How long leave() waits for an operation that is still running.
+LEAVE_WAIT_S = 20.0
 
 
 class RuntimeOperator:
@@ -84,6 +86,8 @@ class RuntimeOperator:
         self._locks: dict[str, threading.Lock] = {}
         # One group runs, or everything is reverted, at a time.
         self.running = threading.RLock()
+        # True after leave(): nothing changes any more.
+        self.closed = False
 
     def inventory(
         self, query: str | None = None, limit: int = 500
@@ -115,6 +119,8 @@ class RuntimeOperator:
         lifetime: str = "contextual",
     ) -> InterventionGroup:
         with self.running:
+            if self.closed:
+                raise RuntimeError("Samantha has left this program")
             return self._execute(intent, operations, lifetime)
 
     def _execute(
@@ -238,6 +244,38 @@ class RuntimeOperator:
                 permanent=permanent,
             )
         return {"reverted": reverted, "failed": failed, "permanent": permanent}
+
+    def leave(self) -> dict[str, list[str]]:
+        """Before she leaves the program: undo what cannot work without her.
+
+        An interceptor and an output rewrite run her code, and temporary and
+        until_failure changes wait for her to undo them. Other changes stay, and
+        "kept" lists them."""
+        undone, failed, kept = [], [], []
+        # A call into the program can take long; do not wait for it without end.
+        if not self.running.acquire(timeout=LEAVE_WAIT_S):
+            raise RuntimeError("a change is still running; try again when it is done")
+        try:
+            self.closed = True
+            for group in reversed(self.revertible()):
+                changes = group.summary()["changes"]
+                if not (
+                    group.lifetime in {"temporary", "until_failure"}
+                    or group.rewrites
+                    or any(_is_interceptor(node) for node, _ in group.undo)
+                ):
+                    kept += changes
+                elif problems := self._undo(group):
+                    failed += problems
+                else:
+                    undone += changes
+            self.resident.journal.write(
+                "revert", intervention_id="leave", reason="she left the program",
+                verified=not failed, reverted=undone, failed=failed, kept=kept,
+            )  # fmt: skip
+        finally:
+            self.running.release()
+        return {"undone": undone, "failed": failed, "kept": kept}
 
     def _undo(self, group: InterventionGroup) -> list[str]:
         """Write a group's old values back; returns what could not be restored."""
@@ -522,6 +560,7 @@ class RuntimeOperator:
         # name it would drop off the live graph (introspect._samantha_owned).
         wrapper.__module__ = getattr(original, "__module__", None)
         wrapper.__wrapped__ = original
+        wrapper._samantha_interceptor = True
         node.write(wrapper)
         # Even one-shot interceptors are revertible until they fire; restoring the
         # original afterwards is a no-op.
@@ -638,6 +677,14 @@ class RuntimeOperator:
         if isinstance(value, list):
             return [self._resolve_refs(item) for item in value]
         return value
+
+
+def _is_interceptor(node: LiveNode) -> bool:
+    """One of her interceptors is installed at this place now."""
+    try:
+        return getattr(node.read(), "_samantha_interceptor", False) is True
+    except Exception:
+        return False
 
 
 def _has_no_inverse(operation: dict[str, Any]) -> bool:

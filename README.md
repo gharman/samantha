@@ -107,6 +107,21 @@ in the chat to undo all her changes. Read
 before you use act mode on a program that matters. The
 [guide](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md) has the details: settings, chat, limits, and the demos.
 
+## Start her in a program that is already running
+
+With Python 3.14 or newer you do not need the import. When a run has gone badly for
+six hours, put her in now:
+
+```console
+SAMANTHA=act samantha attach 1234 --log train.log
+```
+
+`1234` is the process ID, and `--log` gives her the output from before she came.
+`samantha detach 1234` takes her out again, and the program keeps running. macOS and
+Ubuntu need `sudo` for this. The
+[guide](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md#start-her-in-a-running-program)
+has the requirements.
+
 ## If the install fails
 
 - pip tries to build `pygame` (`SDL.h` not found): the venv is not active, or it

@@ -8,6 +8,7 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,10 @@ MIN_TRIGGER_DWELL = 10
 # again (SAMANTHA_RECURRENCE_COUNT, SAMANTHA_RECURRENCE_WINDOW; 0: off).
 DEFAULT_RECURRENCE_COUNT = 5
 DEFAULT_RECURRENCE_WINDOW = 120
+# The settings that choose the model. They go together: see Config.resolve.
+MODEL_SETTINGS = {"SAMANTHA_PROVIDER", "SAMANTHA_MODEL", "SAMANTHA_BASE_URL"} | {
+    entry.key for entry in PROVIDERS.values()
+}
 _resident: Resident | None = None
 
 
@@ -78,11 +83,22 @@ class Config:
 
     @classmethod
     def resolve(cls, **overrides: object) -> "Config":
+        """The settings, from the most important: overrides, the operator who runs
+        `samantha attach` (_settings), the environment, .env."""
         dotenv_start = overrides.pop("_dotenv_start", None)
+        given = overrides.pop("_settings", None) or {}
+        # The operator's key must not go to the address in the program's settings, or
+        # the other way around: when the operator names a model, a provider, or a key,
+        # the program's own model settings do not count.
+        own_model = any(given.get(key) for key in MODEL_SETTINGS)
         dotenv_file, dotenv_values = _load_dotenv(dotenv_start)
         warnings: list[str] = []
 
         def env(key: str, default: str | None = None) -> str | None:
+            if key in given:
+                return given[key]
+            if own_model and key in MODEL_SETTINGS:
+                return default
             if key in os.environ:
                 return os.environ[key]
             return dotenv_values.get(key, default)
@@ -324,6 +340,9 @@ class Resident:
     journal: Journal
     state: Path
 
+    # When and how `samantha attach` started her; None: the program imported her.
+    attached: dict[str, Any] | None = None
+
     def stop(self) -> None:
         for name in ("observer", "cognition", "chat"):
             component = getattr(self, name, None)
@@ -331,14 +350,49 @@ class Resident:
                 component.stop()
         self.journal.close()
 
+    def leave(self) -> str:
+        """Go out of the program, which keeps running. Returns what the operator must
+        know: which changes stay, and which are undone."""
+        global _resident
+        actuator = getattr(self, "actuator", None)
+        done = actuator.runtime.leave() if actuator else {}
+        lines = [
+            f"I left process {os.getpid()}. The program keeps running without me."
+        ]
+        for key, title in (
+            ("kept", "My changes that stay:"),
+            ("undone", "Undone, because they do not work without me:"),
+            ("failed", "Could not be undone (still changed):"),
+        ):
+            if done.get(key):
+                lines += [title, *(f"• {change}" for change in done[key])]
+        LOG.info("left: the program keeps running without me")
+        self.journal.write(
+            "observation", source="boot", payload={"left": True, **done}
+        )
+        reply = "\n".join(lines)
+        if chat := getattr(self, "chat", None):
+            chat.stop(goodbye=reply)
+        self.stop()
+        atexit.unregister(self.stop)
+        LOG.disabled = True  # an answer that is still on its way says nothing more
+        if _resident is self:
+            _resident = None
+        return reply
+
 
 def _truthy(value: str | None) -> bool:
     return bool(value and value.strip().lower() in {"1", "true", "yes", "on"})
 
 
+class _Terminal(logging.StreamHandler):
+    """Her lines in the program's terminal."""
+
+
 def _logging(config: Config) -> None:
-    if not LOG.handlers:
-        handler = logging.StreamHandler()
+    # The program can have added a handler of its own before she started (attach).
+    if not any(isinstance(handler, _Terminal) for handler in LOG.handlers):
+        handler = _Terminal()
         handler.setFormatter(logging.Formatter("[samantha] %(message)s"))
         LOG.addHandler(handler)
     level = config.log_level.upper()
@@ -347,10 +401,18 @@ def _logging(config: Config) -> None:
     LOG.propagate = False
 
 
-def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None:
+def arm(
+    entry: str | Path | None = None,
+    attach: dict[str, Any] | None = None,
+    **overrides: object,
+) -> Resident | None:
+    """Start her in this process. attach: what `samantha attach` sent, "settings" (the
+    operator's), "runtime" (the folder for the chat socket), and "log" (a file with the
+    program's earlier output, or None)."""
     global _resident
     root, key = discover_project(entry)
-    config = Config.resolve(_dotenv_start=root, **overrides)
+    given = attach["settings"] if attach else None
+    config = Config.resolve(_dotenv_start=root, _settings=given, **overrides)
     if config.mode == "off":
         return None
     if _resident:
@@ -361,9 +423,19 @@ def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None
     state = state_root(key, config.state_dir)
     journal = Journal(state)
     _resident = Resident(config, root, key, journal, state)
+    if attach:
+        at = datetime.now().astimezone().isoformat(timespec="seconds")
+        _resident.attached = {"at": at, "log": attach.get("log")}
+        _resident.runtime = Path(attach["runtime"])
     from .act.ledger import Ledger
 
     _resident.ledger = Ledger(state / "ledger.json")
+    if attach:
+        # The program can have declared its knobs before she came.
+        from . import _exposures
+
+        for name, exposure in list(_exposures.items()):
+            _resident.ledger.register(name, exposure.bounds)
     if not config.can_think and config.mode in {"advise", "act"}:
         LOG.info("cognition dormant: %s", config.model_problem or "no API key")
     LOG.info(
@@ -380,6 +452,12 @@ def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None
         from .observe import Observer
 
         _resident.observer = Observer(journal)
+        if attach and attach.get("log"):
+            try:
+                lines = _resident.observer.read_history(Path(attach["log"]))
+                LOG.info("history: %s lines from %s", lines, attach["log"])
+            except OSError as exc:
+                LOG.warning("history not read: %s", exc)
         _resident.observer.start()
     except Exception as exc:
         LOG.warning("observer disabled: %s", exc)
@@ -457,7 +535,13 @@ def arm(entry: str | Path | None = None, **overrides: object) -> Resident | None
             if config.provider == "local"
             else provider.label,
             config.model,
-            _key_source(root, provider.key) if config.api_key else "none",
+            (
+                "from samantha attach"
+                if given and given.get(provider.key)
+                else _key_source(root, provider.key)
+            )
+            if config.api_key
+            else "none",
         )
     LOG.info("attach: samantha --pid %s", os.getpid())
     _start_runtime(_resident)
@@ -518,7 +602,9 @@ def _start_runtime(current: Resident) -> None:
         from .chat.server import ChatServer
         from .cli import runtime_dir
 
-        current.chat = ChatServer(current, runtime_dir())
+        current.chat = ChatServer(
+            current, getattr(current, "runtime", None) or runtime_dir()
+        )
         current.chat.start()
     except Exception as exc:
         LOG.warning("chat unavailable: %s", exc)

@@ -160,6 +160,9 @@ class Cognition:
         self._drainer: threading.Thread | None = None
         self._drainer_lock = threading.Lock()
         self._dropped = False
+        # She left the program (or it ends): no new model call, and an answer that is
+        # still on its way changes nothing.
+        self.stopped = False
 
         # Findings wait here until the operator's next chat reply carries them.
         self.notices: deque[str] = deque(maxlen=20)
@@ -183,12 +186,22 @@ class Cognition:
             daemon=True,
         ).start()
 
+    def stop(self) -> None:
+        self.stopped = True
+        self._prepare_done.set()
+        try:
+            self.pending.put_nowait(None)  # wakes the drainer, which then ends
+        except queue.Full:
+            pass  # it is busy with wakes, and ends at the next one
+
     def _check_provider(self) -> None:
         try:
             check = getattr(self.llm, "check", None)
             if check:
                 check()
             self.provider_ready = True
+            if self.stopped:
+                return
         except Exception as exc:
             self.provider_ready = False
             self.provider_error = str(exc)
@@ -226,6 +239,7 @@ class Cognition:
             "operator_goal": self.resident.config.goal,
             "project_root": str(self.resident.root),
             "source_inventory": self._analysis_inventory(inventory),
+            **({"joined_late": late} if (late := self._joined_late()) else {}),
             "required_response": {
                 "summary": "specific description of what the software does",
                 "architecture": ["important components and their roles"],
@@ -250,7 +264,31 @@ class Cognition:
             ],
             "cold_start",
         )
-        self._write_model(response, inventory)
+        if not self.stopped:
+            self._write_model(response, inventory)
+
+    def _joined_late(self) -> dict[str, Any] | None:
+        """What she can know of a program that ran before she came (samantha attach):
+        its live state now, and the end of its log when the operator gave one."""
+        attached = getattr(self.resident, "attached", None)
+        if not attached:
+            return None
+        from samantha.act.introspect import RuntimeGraph
+
+        try:
+            state = RuntimeGraph(self.resident.root).refresh().snapshot(limit=200)
+        except Exception as exc:
+            state = [{"error": f"live state is not available: {exc}"}]
+        earlier = [
+            item["text"] for item in self._recent_activity() if item["source"] == "log file"
+        ]
+        return {
+            "note": "You were started inside this program while it was running. You did "
+                    "not see its earlier output. live_state is what it holds now.",
+            "attached_at": attached["at"],
+            "live_state": state,
+            "end_of_log_file": earlier,
+        }
 
     def _analysis_inventory(self, inventory: dict[str, Any]) -> dict[str, Any]:
         """Compact raw source into a fast but project-wide analysis payload."""
@@ -293,6 +331,15 @@ class Cognition:
         summary = str(
             analysis.get("summary") or analysis.get("assessment") or "Unknown"
         )
+        attached = getattr(self.resident, "attached", None)
+        joined = (
+            f"\n## Joined late\n\nSamantha was attached at {attached['at']}, while the "
+            "program was running. She did not see its earlier output"
+            + (f", except the end of {attached['log']}" if attached["log"] else "")
+            + ".\n"
+            if attached
+            else ""
+        )
         limits = getattr(self.resident, "limits", None)
         directives = "\n".join(f"- {line}" for line in limits.report()) if limits else ""
         directives = directives or "- None"
@@ -301,7 +348,7 @@ class Cognition:
 ## Summary
 
 {summary}
-
+{joined}
 ## Architecture
 
 {items("architecture")}
@@ -349,6 +396,8 @@ Analyzed {len(inventory.get("files", {}))} project files.
 
     def submit(self, event: Any) -> bool:
         """Queue a wake from an observed host thread without ever blocking it."""
+        if self.stopped:
+            return False
         with self._drainer_lock:
             if self._drainer is None:
                 self._drainer = threading.Thread(
@@ -369,6 +418,8 @@ Analyzed {len(inventory.get("files", {}))} project files.
     def _drain(self) -> None:
         while True:
             event = self.pending.get()
+            if self.stopped or event is None:
+                return
             try:
                 self.wake(event)
             except Exception as exc:
@@ -414,6 +465,8 @@ Analyzed {len(inventory.get("files", {}))} project files.
             )
         except Exception as exc:
             logging.getLogger("samantha").warning("cognition disabled: %s", exc)
+            return None
+        if self.stopped:
             return None
         self.wakes.append(now)
         used = len(prompt.split())
@@ -496,6 +549,8 @@ Analyzed {len(inventory.get("files", {}))} project files.
         except Exception as exc:
             move = None
             log.warning("first move planning failed (a miss gets a full act turn): %s", exc)
+        if self.stopped:
+            return
         try:
             if move and move.get("operations"):
                 self.prepared = move
