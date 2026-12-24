@@ -7,7 +7,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::knobs::{Action, Args, Exposure, Registry};
-use crate::live::{LiveMap, Location};
+use crate::live::{LiveMap, Location, LOCKED};
 use crate::log;
 use crate::state::Journal;
 use crate::util::{clip, hex_id, lock, now, repr, short_number};
@@ -259,7 +259,20 @@ impl RuntimeOperator {
     fn node(&self, path: &str) -> Result<Node, String> {
         let nodes = lock(&self.nodes);
         let found = nodes.iter().find(|node| node.path == path).cloned();
-        found.ok_or_else(|| format!("live path not found: {path}"))
+        found.ok_or_else(|| {
+            // The parts of a value behind a busy lock are not in the map.
+            let locked = format!("<{LOCKED}>");
+            let above = nodes.iter().find(|node| {
+                node.preview == locked
+                    && path
+                        .strip_prefix(&node.path)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            });
+            match above {
+                Some(node) => format!("{} is {LOCKED}", node.path),
+                None => format!("live path not found: {path}"),
+            }
+        })
     }
 
     /// The knobs that the program declared.

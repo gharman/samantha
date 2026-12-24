@@ -107,8 +107,13 @@ standard library: numbers, `bool`, `String`, enums without data, and these as
 fields of your structs. There is no bounds check on this path. She holds the
 lock while she writes, and she never writes a value that is not valid for the
 type. She waits at most 1 s for a lock, so do not hold one during long work:
-copy the value out first, as in the example above. A `static` with no lock
-around it is read-only for her.
+copy the value out first, as in the example above. She also holds each lock for a
+moment when she reads the map, so a `try_lock` in your program can fail then.
+
+Some data is read-only for her: a `static` with no lock around it, and the fields
+next to a raw pointer in a struct of yours, because unsafe code can depend on
+them. She does not enter unions, types of other crates, and locks such as those of
+`parking_lot`.
 
 `cargo build` includes the debug information. A release build does not, unless
 you add this:

@@ -60,7 +60,14 @@ with an atomic store. It writes data in a standard `Mutex` or `RwLock` only
 while it holds that lock, which it takes with a bounded try. It checks that the
 new bits are a valid value of the type: `true` or `false`, a variant that
 exists, an integer in range. Types with rules of their own, such as `NonZero`
-or a map, are not entered. Everything else is read-only.
+or a map, are not entered. Everything else is read-only. That includes the
+fields next to a raw pointer, since unsafe code can trust a length or an index
+there. Unions and misaligned parts of packed structs are left alone.
+
+While she holds one lock she waits only 10 ms for a second one inside it. Then
+she lets go of both and tries again, because the program can take the two in the
+other order. A panic in her own code is caught before the guard is dropped, so it
+does not poison the program's lock.
 
 This depends on the layout of `Mutex` and `RwLock` in one way: the address of
 the static is the address of the lock, and the debug information says where its

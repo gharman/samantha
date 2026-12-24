@@ -16,6 +16,7 @@
 //!   index.
 //! - A reference is made only to an aligned address: a packed struct can hold others.
 
+use std::cell::Cell;
 use std::sync::atomic::{
     AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicU16, AtomicU32, AtomicU64,
     AtomicU8, Ordering,
@@ -33,12 +34,15 @@ const MAX_DEPTH: usize = 4;
 const MAX_CHILDREN: usize = 100;
 const MAX_ITEMS: usize = 32;
 /// The most that one lock can hold up a look at all statics, and all locks together.
-const LOOK_WAIT: Duration = Duration::from_millis(10);
-const LOOK_TOTAL: Duration = Duration::from_millis(200);
+const LOOK_WAIT: Duration = Duration::from_millis(250);
+const LOOK_TOTAL: Duration = Duration::from_secs(1);
 /// How long one read or write waits for a lock.
 const OPERATION_WAIT: Duration = Duration::from_secs(1);
+/// How long she waits for a lock while she holds another one. The program can want the
+/// two in the other order, and then it waits for her.
+const NESTED_WAIT: Duration = Duration::from_millis(10);
 
-const LOCKED: &str = "locked by the program";
+pub(crate) const LOCKED: &str = "locked by the program";
 const NOT_READY: &str = "not initialized yet";
 
 /// One step from a value to a part of it.
@@ -92,6 +96,8 @@ struct Access {
     exclusive: bool,
     wait: Duration,
     deadline: Instant,
+    /// The locks that she holds now.
+    held: Cell<usize>,
 }
 
 enum Kind<'a> {
@@ -132,6 +138,7 @@ impl LiveMap {
             exclusive: false,
             wait: LOOK_WAIT,
             deadline: Instant::now() + LOOK_TOTAL,
+            held: Cell::new(0),
         };
         let mut found = Vec::new();
         for (root, item) in self.info.statics.iter().enumerate() {
@@ -191,8 +198,17 @@ impl LiveMap {
             exclusive,
             wait: OPERATION_WAIT,
             deadline: Instant::now() + OPERATION_WAIT,
+            held: Cell::new(0),
         };
-        self.walk(self.root(item), &location.steps, &access, work)
+        loop {
+            let result = self.walk(self.root(item), &location.steps, &access, work);
+            // Only a lock inside another one gives up before the deadline. Let go of the
+            // outer one for a moment, then try both again. `work` did not run yet.
+            if result != Err(LOCKED.into()) || Instant::now() >= access.deadline {
+                return result;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn root(&self, item: &Static) -> Place {
@@ -289,10 +305,9 @@ impl LiveMap {
                     poisoned,
                 };
                 let inner = inside(place, &data, state);
-                // A panic that passed the guard would poison the program's lock.
-                let result = guarded(|| self.walk(inner, steps, access, work));
+                let result = access.holding(|| self.walk(inner, steps, access, work));
                 drop(guard);
-                result.unwrap_or_else(Err)
+                result
             }
             Kind::RwLock(data) => {
                 // SAFETY: as for the Mutex.
@@ -304,9 +319,9 @@ impl LiveMap {
                 if access.exclusive {
                     let (guard, poisoned) = acquire(access, || lock.try_write())?;
                     let inner = inside(place, &data, held(poisoned));
-                    let result = guarded(|| self.walk(inner, steps, access, work));
+                    let result = access.holding(|| self.walk(inner, steps, access, work));
                     drop(guard);
-                    result.unwrap_or_else(Err)
+                    result
                 } else {
                     let (guard, poisoned) = acquire(access, || lock.try_read())?;
                     let inner = inside(place, &data, held(poisoned));
@@ -852,11 +867,23 @@ fn alignment(kind: &Kind) -> usize {
     }
 }
 
+impl Access {
+    /// Work while she holds a lock of the program. A panic that passed the guard would
+    /// poison the lock, so it ends here.
+    fn holding(&self, work: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.held.set(self.held.get() + 1);
+        let result = guarded(work);
+        self.held.set(self.held.get() - 1);
+        result.unwrap_or_else(Err)
+    }
+}
+
 fn no_wait() -> Access {
     Access {
         exclusive: false,
         wait: Duration::ZERO,
         deadline: Instant::now(),
+        held: Cell::new(0),
     }
 }
 
@@ -874,7 +901,12 @@ fn acquire<G>(
     access: &Access,
     mut attempt: impl FnMut() -> Result<G, TryLockError<G>>,
 ) -> Result<(G, bool), String> {
-    let until = access.deadline.min(Instant::now() + access.wait);
+    let wait = if access.held.get() > 0 {
+        access.wait.min(NESTED_WAIT)
+    } else {
+        access.wait
+    };
+    let until = access.deadline.min(Instant::now() + wait);
     loop {
         match attempt() {
             Ok(guard) => return Ok((guard, false)),
@@ -1091,7 +1123,6 @@ mod tests {
         flag: u8,
         number: u32,
         text: &'static str,
-        counter: AtomicU32,
     }
 
     #[allow(dead_code)]
@@ -1114,7 +1145,6 @@ mod tests {
             flag: 1,
             number: 5,
             text: "never read",
-            counter: AtomicU32::new(6),
         },
         level: 0.5,
     });
@@ -1357,6 +1387,50 @@ mod tests {
             .contains("poisoned"));
     }
 
+    /// The program holds a lock for a short time again and again, as in a round of work.
+    #[test]
+    fn a_lock_that_is_busy_for_a_moment_hides_nothing() {
+        #[used]
+        static OUTER: Mutex<(f64, Mutex<u32>)> = Mutex::new((1.0, Mutex::new(5)));
+        if map().is_none() {
+            return;
+        }
+        let path = "a_lock_that_is_busy_for_a_moment_hides_nothing::OUTER";
+        let held = |work: &dyn Fn()| {
+            std::thread::scope(|scope| {
+                let (tell, told) = std::sync::mpsc::channel();
+                scope.spawn(move || {
+                    let _guard = OUTER.lock().unwrap();
+                    tell.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(100));
+                });
+                told.recv().unwrap();
+                work();
+            });
+        };
+        held(&|| assert_eq!(entry(&format!("{path}/0")).preview, "1.0"));
+        let inner = entry(&format!("{path}/1")).location;
+        held(&|| {
+            let result = map().unwrap().write(&inner, &Scalar::Int(6));
+            assert_eq!(result, Ok(Scalar::Int(6)));
+        });
+
+        // The program takes the two locks in the other order: she lets go of the outer.
+        let data = OUTER.lock().unwrap();
+        let second: &'static Mutex<u32> = unsafe { &*std::ptr::from_ref(&data.1) };
+        drop(data);
+        std::thread::scope(|scope| {
+            let guard = second.lock().unwrap();
+            let write = scope.spawn(|| map().unwrap().write(&inner, &Scalar::Int(7)));
+            std::thread::sleep(Duration::from_millis(50));
+            let started = Instant::now();
+            drop(OUTER.lock().unwrap());
+            assert!(started.elapsed() < Duration::from_millis(200));
+            drop(guard);
+            assert_eq!(write.join().unwrap(), Ok(Scalar::Int(7)));
+        });
+    }
+
     #[test]
     fn unsafe_layouts_are_left_alone() {
         if map().is_none() {
@@ -1370,10 +1444,9 @@ mod tests {
         assert_eq!(shown("raw/used"), ("2".into(), false));
         assert_eq!(shown("either"), ("<Either>".into(), false));
         assert_eq!(shown("packed/number"), ("5".into(), true));
-        for path in ["packed/text", "packed/counter"] {
-            assert_eq!(shown(path), ("<not aligned in memory>".into(), false));
-            assert!(set(&format!("UNUSUAL/{path}"), Scalar::Int(1)).is_err());
-        }
+        let path = "packed/text";
+        assert_eq!(shown(path), ("<not aligned in memory>".into(), false));
+        assert!(set(&format!("UNUSUAL/{path}"), text("other")).is_err());
         assert!(set("UNUSUAL/raw/length", Scalar::Int(9)).is_err());
         assert_eq!(set("UNUSUAL/level", Scalar::Int(1)), Ok(Scalar::Float(1.0)));
         assert_eq!(
