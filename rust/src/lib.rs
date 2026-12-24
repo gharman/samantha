@@ -33,6 +33,8 @@ mod state;
 mod tap;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod turn_tests;
 mod util;
 mod value;
 

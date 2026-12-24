@@ -205,7 +205,7 @@ impl Cognition {
         }
     }
 
-    fn provider_ready(&self) -> bool {
+    pub(crate) fn provider_ready(&self) -> bool {
         matches!(lock(&self.status).provider, Some(Ok(())))
     }
 

@@ -340,7 +340,7 @@ impl Resident {
                 Ok(info) => {
                     let map = LiveMap::new(info);
                     log::info(format!(
-                        "live map: {} statics found in the debug information",
+                        "live map: {} static(s) found in the debug information",
                         map.len()
                     ));
                     actuator.runtime.set_map(map);
@@ -381,6 +381,12 @@ impl Resident {
 
     pub(crate) fn inventory(&self) -> Arc<Value> {
         self.inventory.get().cloned().unwrap_or_default()
+    }
+
+    /// A line of program output.
+    #[cfg(test)]
+    pub(crate) fn print(&self, line: &str) {
+        self.observer.observe("stdout", line);
     }
 
     pub(crate) fn recent_activity(&self, limit: usize) -> Vec<Value> {

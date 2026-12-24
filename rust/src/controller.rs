@@ -564,3 +564,42 @@ fn directive_names(directives: &Value) -> String {
     }
     found.join(" ")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_in_directives_guide_the_ranking() {
+        let directives = json!([
+            "MAX_SPEED and settings::WEIGHTS are fair game, Weights.rare too",
+            "never touch the seed; MAX_SPEED stays below 9",
+        ]);
+        assert_eq!(
+            directive_names(&directives),
+            "MAX_SPEED settings::WEIGHTS Weights.rare"
+        );
+    }
+
+    #[test]
+    fn malformed_fields_are_errors_and_not_defaults() {
+        let decoded = decode_operations(&json!([
+            {"op": "set", "effect": "write", "path": "a", "value_json": "4.5", "args_json": null},
+            {"op": "set", "path": "a", "value_json": "{oops"},
+            {"op": "call", "effect": "read", "path": "a", "args_json": "{}", "kwargs_json": ""},
+            {"op": "set", "path": null, "value_json": 5},
+        ]));
+        assert_eq!(
+            (&decoded[0].value, &decoded[0].decode_error),
+            (&json!(4.5), &None)
+        );
+        let errors: Vec<_> = decoded[1..]
+            .iter()
+            .map(|o| o.decode_error.clone().unwrap())
+            .collect();
+        assert!(errors[0].starts_with("invalid value_json {oops: "));
+        assert_eq!(errors[1], "invalid args_json {}: wrong type");
+        assert_eq!(errors[2], "invalid value_json 5: expected a JSON string");
+        assert!(!decoded[2].is_write() && decoded[1].is_write());
+    }
+}
