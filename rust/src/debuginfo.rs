@@ -34,6 +34,7 @@ pub(crate) enum Type {
         fields: Vec<Field>,
         variants: Option<Variants>,
         params: Vec<(String, TypeId)>,
+        is_union: bool,
     },
     /// An enum without data.
     Choice {
@@ -489,6 +490,7 @@ impl<'r> Builder<'r> {
                         fields: Vec::new(),
                         variants: None,
                         params: Vec::new(),
+                        is_union: entry.tag() == gimli::DW_TAG_union_type,
                     };
                     open.push((depth, id));
                     scopes.push((depth, name));

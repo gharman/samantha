@@ -10,7 +10,11 @@
 //! - Everything else is read-only. In writable memory without a lock it can be a
 //!   `static mut`, so only plain numbers are read there, and no pointer is followed.
 //! - A write stores only a value that is valid for the type. Types with rules of their
-//!   own (`NonZero`, `Duration`, a map, a type from another crate) are not entered.
+//!   own (`NonZero`, `Duration`, a map, a type from another crate) are not entered, and
+//!   neither is a union: nothing says which of its fields is valid.
+//! - Fields next to a raw pointer are read-only. Unsafe code can trust such a length or
+//!   index.
+//! - A reference is made only to an aligned address: a packed struct can hold others.
 
 use std::sync::atomic::{
     AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicU16, AtomicU32, AtomicU64,
@@ -22,7 +26,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 
 use crate::debuginfo::{DebugInfo, Encoding, Field, Static, Type, TypeId, Variants};
-use crate::util::{clip, repr};
+use crate::util::{clip, guarded, repr};
 use crate::value::{KnobValue, Scalar};
 
 const MAX_DEPTH: usize = 4;
@@ -269,7 +273,11 @@ impl LiveMap {
         access: &Access,
         work: Work,
     ) -> Result<(), String> {
-        match self.kind(place.ty) {
+        let kind = self.kind(place.ty);
+        if place.address % alignment(&kind) != 0 {
+            return Err("not aligned in memory".into());
+        }
+        match kind {
             Kind::Mutex(data) => {
                 // SAFETY: the debug information says that a std Mutex is here. Its data
                 // field can be unsized, so it is last and the fields before it have the
@@ -280,9 +288,11 @@ impl LiveMap {
                     exclusive: true,
                     poisoned,
                 };
-                let result = self.walk(inside(place, &data, state), steps, access, work);
+                let inner = inside(place, &data, state);
+                // A panic that passed the guard would poison the program's lock.
+                let result = guarded(|| self.walk(inner, steps, access, work));
                 drop(guard);
-                result
+                result.unwrap_or_else(Err)
             }
             Kind::RwLock(data) => {
                 // SAFETY: as for the Mutex.
@@ -294,9 +304,9 @@ impl LiveMap {
                 if access.exclusive {
                     let (guard, poisoned) = acquire(access, || lock.try_write())?;
                     let inner = inside(place, &data, held(poisoned));
-                    let result = self.walk(inner, steps, access, work);
+                    let result = guarded(|| self.walk(inner, steps, access, work));
                     drop(guard);
-                    result
+                    result.unwrap_or_else(Err)
                 } else {
                     let (guard, poisoned) = acquire(access, || lock.try_read())?;
                     let inner = inside(place, &data, held(poisoned));
@@ -404,7 +414,18 @@ impl LiveMap {
                 .collect()
         };
         match self.kind(place.ty) {
-            Kind::Record(found) => fields(found),
+            Kind::Record(found) => {
+                let mut parts = fields(found);
+                if found.iter().any(|field| self.is_raw_pointer(field.ty)) {
+                    for (_, _, child) in &mut parts {
+                        child.writable = false;
+                        if matches!(child.state, State::Held { .. }) {
+                            child.state = State::Frozen;
+                        }
+                    }
+                }
+                parts
+            }
             Kind::Array(element, count) => items(place.address, count, element),
             Kind::List { element, .. } => match self.list(place) {
                 Some((base, length)) => items(base, length as u64, element),
@@ -472,6 +493,11 @@ impl LiveMap {
             }
         }
         Some((field.name.clone(), inner, !fields.is_empty()))
+    }
+
+    fn is_raw_pointer(&self, ty: TypeId) -> bool {
+        let name = self.info.name(ty);
+        name.starts_with('*') || name.starts_with("core::ptr::non_null::NonNull<")
     }
 
     fn size(&self, ty: TypeId) -> u64 {
@@ -727,6 +753,7 @@ impl LiveMap {
                 size,
                 fields,
                 variants,
+                is_union,
                 ..
             } => self
                 .library_kind(ty, name, *size)
@@ -736,7 +763,8 @@ impl LiveMap {
                         let first = name.split("::").next().unwrap_or_default();
                         self.info.crates.iter().any(|known| known == first)
                     };
-                    if (name.starts_with('(') || own(name)) && !fields.is_empty() {
+                    let known = name.starts_with('(') || own(name);
+                    if known && !is_union && !fields.is_empty() {
                         Kind::Record(fields)
                     } else {
                         Kind::Opaque
@@ -809,6 +837,18 @@ impl LiveMap {
             return Some(Kind::Arc(pointer, data));
         }
         None
+    }
+}
+
+/// The alignment that a place needs because Samantha makes a reference to it.
+fn alignment(kind: &Kind) -> usize {
+    match kind {
+        Kind::Mutex(_) => align_of::<Mutex<()>>(),
+        Kind::RwLock(_) => align_of::<RwLock<()>>(),
+        Kind::Once(..) => align_of::<Once>(),
+        Kind::Text | Kind::StaticText => align_of::<usize>(),
+        Kind::Atomic(_, size) => *size as usize,
+        _ => 1,
     }
 }
 
@@ -986,6 +1026,7 @@ fn short_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::AddAssign;
     use std::path::Path;
     use std::sync::{Arc, LazyLock};
 
@@ -1027,6 +1068,56 @@ mod tests {
         shared: Arc<u64>,
         text: &'static str,
     }
+
+    /// A container with unsafe code that trusts `length`.
+    #[allow(dead_code)]
+    struct Raw {
+        start: *const u8,
+        length: usize,
+        used: AtomicU32,
+    }
+    unsafe impl Send for Raw {}
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    union Either {
+        number: usize,
+        text: &'static str,
+    }
+
+    #[repr(C, packed)]
+    #[allow(dead_code)]
+    struct Packed {
+        flag: u8,
+        number: u32,
+        text: &'static str,
+        counter: AtomicU32,
+    }
+
+    #[allow(dead_code)]
+    struct Unusual {
+        raw: Raw,
+        either: Either,
+        packed: Packed,
+        level: f64,
+    }
+
+    #[used]
+    static UNUSUAL: Mutex<Unusual> = Mutex::new(Unusual {
+        raw: Raw {
+            start: std::ptr::null(),
+            length: 8,
+            used: AtomicU32::new(2),
+        },
+        either: Either { number: 1 },
+        packed: Packed {
+            flag: 1,
+            number: 5,
+            text: "never read",
+            counter: AtomicU32::new(6),
+        },
+        level: 0.5,
+    });
 
     // Without #[used] an optimized build removes, or makes constant, a static that the
     // program never changes. The guide says the same.
@@ -1264,6 +1355,49 @@ mod tests {
         assert!(set("POISONED", Scalar::Int(2))
             .unwrap_err()
             .contains("poisoned"));
+    }
+
+    #[test]
+    fn unsafe_layouts_are_left_alone() {
+        if map().is_none() {
+            return;
+        }
+        let shown = |path: &str| {
+            let found = entry(&format!("UNUSUAL/{path}"));
+            (found.preview, found.mutable)
+        };
+        assert_eq!(shown("raw/length"), ("8".into(), false));
+        assert_eq!(shown("raw/used"), ("2".into(), false));
+        assert_eq!(shown("either"), ("<Either>".into(), false));
+        assert_eq!(shown("packed/number"), ("5".into(), true));
+        for path in ["packed/text", "packed/counter"] {
+            assert_eq!(shown(path), ("<not aligned in memory>".into(), false));
+            assert!(set(&format!("UNUSUAL/{path}"), Scalar::Int(1)).is_err());
+        }
+        assert!(set("UNUSUAL/raw/length", Scalar::Int(9)).is_err());
+        assert_eq!(set("UNUSUAL/level", Scalar::Int(1)), Ok(Scalar::Float(1.0)));
+        assert_eq!(
+            set("UNUSUAL/packed/number", Scalar::Int(7)),
+            Ok(Scalar::Int(7))
+        );
+        let held = UNUSUAL.lock().unwrap();
+        assert_eq!((held.raw.length, held.level), (8, 1.0));
+        assert_eq!({ held.packed.number }, 7);
+    }
+
+    #[test]
+    fn a_panic_under_a_lock_does_not_poison_it() {
+        static SAFE: Mutex<u32> = Mutex::new(1);
+        if map().is_none() {
+            return;
+        }
+        SAFE.lock().unwrap().add_assign(1);
+        let found = entry("a_panic_under_a_lock_does_not_poison_it::SAFE");
+        let result = map().unwrap().at(&found.location, true, &mut |_| {
+            panic!("expected: a bug in Samantha")
+        });
+        assert_eq!(result, Err("panicked: expected: a bug in Samantha".into()));
+        assert_eq!(*SAFE.lock().unwrap(), 2);
     }
 
     #[test]
