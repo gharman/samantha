@@ -607,12 +607,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.samantha != "off":
         # demo.py's settings (the environment wins, as in demo.py). As demo.py:
         # no SAMANTHA_GOAL; the goal is the game's '# daemon: goal' line.
-        sys.path.insert(0, str(REPO))
-        try:
-            from demo import settings
-        finally:
-            sys.path.remove(str(REPO))
-        demo = settings("aliens", args.wait)
+        # Not an import of samantha.demo: that would start Samantha here, before the
+        # game imports her.
+        launcher = runpy.run_path(str(REPO / "src" / "samantha" / "demo.py"))
+        demo = launcher["settings"]("aliens", args.wait)
         del demo["SAMANTHA"]  # --samantha sets it
         os.environ.update(SAMANTHA_STATE_DIR=str(state),
                           SAMANTHA_AUTONOMY=demo.pop("SAMANTHA_AUTONOMY"))

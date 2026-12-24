@@ -6,7 +6,7 @@ her, changes the running program to meet it. No restart, no wrapper command.
 
 https://github.com/user-attachments/assets/73e1d723-f010-4db4-83a6-97fa0350d9fe
 
-![The aliens demo: Samantha's panel under the game](docs/img/aliens.png)
+![The aliens demo: Samantha's panel under the game](https://raw.githubusercontent.com/gharman/samantha/main/docs/img/aliens.png)
 
 ## Install
 
@@ -14,24 +14,25 @@ You need Python 3.12, 3.13, or 3.14 on macOS or Linux, and a model: an OpenAI AP
 key, an Anthropic API key, or a local model server (Ollama, LM Studio, vLLM).
 
 ```console
-git clone https://github.com/gharman/samantha.git
-cd samantha
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[demos]"
-cp .env.example .env
+python -m pip install "samantha[demos]"
 ```
 
-Open `.env` and set one of these:
+Do this in a virtual environment. `[demos]` adds the packages for the two demos
+(pygame-ce, numpy, matplotlib); your own program needs `samantha` only. With
+[uv](https://docs.astral.sh/uv/) you can run a demo with no install:
+`uvx --from "samantha[demos]" samantha-demo aliens`.
 
-- OpenAI: put your key after `OPENAI_API_KEY=`.
-- Anthropic: put your key after `ANTHROPIC_API_KEY=`.
-- A local model: set `SAMANTHA_PROVIDER=local` and `SAMANTHA_MODEL=<name>`, for
-  Ollama a name from `ollama list`. For another server, set `SAMANTHA_BASE_URL`
-  too. [Read this first](docs/GUIDE.md#model-providers): small models do not work well.
+Then set one of these, in the environment or in a file with the name `.env` in the
+folder where you run the command:
 
-An environment variable also works (`export OPENAI_API_KEY=sk-...`), and it wins
-over `.env`. If both keys are set, choose one with `SAMANTHA_PROVIDER=openai` or
+- OpenAI: `OPENAI_API_KEY=sk-...`
+- Anthropic: `ANTHROPIC_API_KEY=sk-ant-...`
+- A local model: `SAMANTHA_PROVIDER=local` and `SAMANTHA_MODEL=<name>`, for Ollama a
+  name from `ollama list`. For another server, set `SAMANTHA_BASE_URL` too.
+  [Read this first](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md#model-providers): small models do not work well.
+
+A variable in the environment (`export OPENAI_API_KEY=sk-...`) wins over `.env`. If
+both keys are set, choose one with `SAMANTHA_PROVIDER=openai` or
 `SAMANTHA_PROVIDER=anthropic`.
 
 The demos use pygame-ce (LGPL-2.1), installed separately with the `demos` extra.
@@ -39,7 +40,7 @@ The demos use pygame-ce (LGPL-2.1), installed separately with the `demos` extra.
 ## Demo 1: Samantha helps you win a game
 
 ```console
-python demo.py aliens
+samantha-demo aliens
 ```
 
 pygame's alien shooter. Samantha reads the game and plans her first move (about
@@ -54,7 +55,7 @@ the start.
 ## Demo 2: Samantha fixes a training run
 
 ```console
-python demo.py training
+samantha-demo training
 ```
 
 A small training run with a live plot. One region of the data never trains,
@@ -62,18 +63,18 @@ but the total loss looks fine. At about round 30 Samantha notices it. Then she
 raises that region's sampling weight in the running process, the plot marks
 her change, and the red curve goes up. Close the plot window to stop.
 
-![The training demo: Samantha's change marked on the plot](docs/img/training.png)
+![The training demo: Samantha's change marked on the plot](https://raw.githubusercontent.com/gharman/samantha/main/docs/img/training.png)
 
 ## Talk to Samantha (optional)
 
-You do not need a second window. To talk to her, run
-`source .venv/bin/activate` and then `samantha` in a second terminal in this
-folder, and type, for example, `help` or `slow the aliens down`. To make her
-wait for you instead of acting by herself: `python demo.py aliens --wait`.
+You do not need a second window. To talk to her, open a second terminal, activate
+the same virtual environment, run `samantha`, and type, for example, `help` or
+`slow the aliens down`. To make her wait for you instead of acting by herself:
+`samantha-demo aliens --wait`.
 
 ## Use Samantha in your own program
 
-In your program's venv, run `python -m pip install -e /path/to/samantha`. Then:
+In your program's venv, run `python -m pip install samantha`. Then:
 
 ```python
 import samantha  # Samantha starts here
@@ -102,14 +103,30 @@ change the program, and `SAMANTHA_AUTONOMY=goal` lets her do it without being
 asked. In act mode she can set any attribute and call any function that she
 can reach in the live program, not only the declared knobs. Type `revert all`
 in the chat to undo all her changes. Read
-[what she can change, and the limits](docs/GUIDE.md#what-samantha-can-change-and-the-limits)
+[what she can change, and the limits](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md#what-samantha-can-change-and-the-limits)
 before you use act mode on a program that matters. The
-[guide](docs/GUIDE.md) has the details: settings, chat, limits, and the demos.
+[guide](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md) has the details: settings, chat, limits, and the demos.
 
 ## If the install fails
 
 - pip tries to build `pygame` (`SDL.h` not found): the venv is not active, or it
-  is an old one (`python -m pip --version` must show `.venv`). Run `deactivate`
-  and `rm -rf .venv`, then do the install again. The demos use `pygame-ce`,
+  is an old one (`python -m pip --version` must show your venv's folder). Make a
+  new venv, then do the install again. The demos use `pygame-ce`,
   which has wheels for Python 3.12-3.14.
 - Debian or Ubuntu: if `python3 -m venv` fails, `sudo apt install python3-venv`.
+
+## Development
+
+```console
+git clone https://github.com/gharman/samantha.git
+cd samantha
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[demos,dev]"
+cp .env.example .env        # then edit .env
+python demo.py aliens       # or training: the demos in examples/, in place
+python -m pytest
+```
+
+The guide has more about [the tests](https://github.com/gharman/samantha/blob/main/docs/GUIDE.md#development-and-tests), and
+[RELEASING.md](https://github.com/gharman/samantha/blob/main/docs/RELEASING.md) tells how a version gets to PyPI.

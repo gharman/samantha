@@ -99,7 +99,7 @@ def _invoked_as_cli() -> bool:
     if not sys.argv:
         return False
     script = Path(sys.argv[0])
-    if script.name in {"samantha", "samantha.exe"}:
+    if script.name.removesuffix(".exe") in {"samantha", "samantha-demo"}:
         return True
     try:
         return Path(__file__).resolve().parent in script.resolve().parents
