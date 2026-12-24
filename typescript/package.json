@@ -1,0 +1,39 @@
+{
+  "name": "samantha",
+  "version": "0.1.0",
+  "description": "Samantha lives inside your Node program.",
+  "license": "MIT",
+  "author": "Greg Harman",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gharman/samantha.git",
+    "directory": "typescript"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "samantha": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "tsc -p tsconfig.json && node --test \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.0"
+  }
+}
