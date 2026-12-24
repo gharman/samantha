@@ -312,6 +312,9 @@ What the code enforces:
 - **Bounds on the `exposed:` path.** A declared knob refuses a value outside
   its bounds. The first move, miss lines, and slack lines accept only `set`
   on declared knobs, inside their bounds.
+- **Her own state is not on the map.** Samantha's resident, configuration,
+  ledger, and API functions are left out, also when your program keeps a
+  reference to them. No operation can raise her own limits.
 - **Protected paths.** Paths with the segments `eval`, `seed`, `test`, `tests`,
   `ckpt`, or `checkpoint` cannot be changed.
 

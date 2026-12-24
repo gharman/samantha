@@ -16,6 +16,9 @@ from pathlib import Path
 from typing import Any
 
 
+_PACKAGE = Path(__file__).resolve().parents[1]
+
+
 @dataclass
 class LiveNode:
     path: str
@@ -294,6 +297,8 @@ class RuntimeGraph:
     def _add(self, node: LiveNode, depth: int) -> None:
         if len(self.nodes) >= self.max_nodes or node.path in self.nodes:
             return
+        if _samantha_owned(node.value):
+            return
         self.nodes[node.path] = node
         value = node.value
         if (
@@ -366,8 +371,32 @@ class RuntimeGraph:
         except (OSError, TypeError):
             return False
         return (
-            path.is_file() and self.root in path.parents and ".venv" not in path.parts
+            path.is_file()
+            and self.root in path.parents
+            and ".venv" not in path.parts
+            # A checkout of Samantha inside the project is not the project's code.
+            and _PACKAGE not in path.parents
         )
+
+
+def _samantha_owned(value: Any) -> bool:
+    """True for Samantha's own objects: the resident, its config, ledger, and
+    cognition, and her API functions, classes, and modules.
+
+    They are not knobs. A write there changes the daemon's limits, not the host,
+    and a call to a host's imported ``expose`` could declare wider bounds.
+    """
+    if isinstance(value, types.ModuleType):
+        return _samantha_name(getattr(value, "__name__", ""))
+    if _samantha_name(getattr(type(value), "__module__", "")):
+        return True
+    if isinstance(value, (type, types.FunctionType, types.MethodType)):
+        return _samantha_name(getattr(value, "__module__", ""))
+    return False
+
+
+def _samantha_name(module: Any) -> bool:
+    return isinstance(module, str) and module.partition(".")[0] == "samantha"
 
 
 def _class_attribute(node: LiveNode) -> bool:
