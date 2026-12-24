@@ -35,7 +35,8 @@ usual; there is no wrapper command. At startup Samantha:
 Then she watches. She taps stdout, stderr, and logging, and reads numbers from
 each line (`loss=0.31`, `fidelity/rare: 0.53`, `gpu/util: 72%`). Deterministic
 sentinels look for NaN or inf values, new kinds of WARNING or ERROR lines,
-stalled series, and goal gaps: a series that stays below its target. A
+WARNING or ERROR lines that keep repeating, stalled series, and goal gaps: a
+series that stays below its target. A
 sentinel event wakes the model, which can raise a flag, ask one question,
 propose a change, or close an old flag. Silence is the default: a healthy
 program gets no messages.
@@ -77,10 +78,12 @@ key came from.
 | `OPENAI_API_KEY` | none | The OpenAI key. With no key, Samantha observes but does not think or talk. |
 | `SAMANTHA` | `advise` | The mode: `off`, `observe`, `advise`, or `act` ([modes](#modes-and-autonomy)). |
 | `SAMANTHA_AUTONOMY` | `off` | `goal`: in act mode, Samantha acts by herself on an unmet goal. |
-| `SAMANTHA_AUTONOMY_DWELL` | `600` | Seconds between two autonomous turns for one series (at least 30). |
+| `SAMANTHA_AUTONOMY_DWELL` | `600` | Seconds between two autonomous turns for one series, and between two wakes for one repeating line (at least 30). |
 | `SAMANTHA_AUTONOMY_TRIGGER` | none | A regular expression. With `SAMANTHA_AUTONOMY=goal` in act mode, a line of program output that matches it is a miss against the goal ([miss lines](#miss-lines)). |
 | `SAMANTHA_AUTONOMY_TRIGGER_DWELL` | `15` | Seconds between two act turns on miss or slack lines (at least 10). |
 | `SAMANTHA_AUTONOMY_SLACK` | none | A regular expression. With `SAMANTHA_AUTONOMY=goal` in act mode, a line of program output that matches it says the goal is met with room to spare: Samantha moves one declared knob back toward its starting value ([slack lines](#slack-lines)). |
+| `SAMANTHA_RECURRENCE_COUNT` | `5` | A WARNING or ERROR line that comes this many times within the window wakes Samantha again. Lines that differ only in their numbers count as the same line. While it keeps repeating, she wakes at most once per `SAMANTHA_AUTONOMY_DWELL`. `0`: only the first such line wakes her. |
+| `SAMANTHA_RECURRENCE_WINDOW` | `120` | The window for `SAMANTHA_RECURRENCE_COUNT`, in seconds (`0`: off). |
 | `SAMANTHA_GOAL` | none | The operator goal, in words. |
 | `SAMANTHA_MODEL` | `gpt-5.6-terra` | The model. Samantha uses OpenAI's Responses API. |
 | `SAMANTHA_BASE_URL` | `https://api.openai.com` | The API address (for a proxy or a compatible server). |

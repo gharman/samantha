@@ -86,6 +86,19 @@ healthy or the evidence does not clear the bar. Action types:
   for every other action type.
 """
 
+
+
+def event_meaning(event: Any) -> str | None:
+    """What a sentinel event says in words, when its name does not say enough."""
+    if event.sentinel != "log-recurrence":
+        return None
+    seen = event.evidence
+    return (
+        f"this line repeated {seen['count']} times in {seen['span']:g} s (numbers in "
+        "it can differ); you already got a wake when it first appeared"
+    )
+
+
 # One autonomous act turn per series per this many seconds (SAMANTHA_AUTONOMY=goal),
 # unless the configuration sets autonomy_dwell (SAMANTHA_AUTONOMY_DWELL).
 AUTONOMY_DWELL_SECONDS = 600.0
@@ -373,6 +386,7 @@ Analyzed {len(inventory.get("files", {}))} project files.
         prompt = json.dumps(
             {
                 "event": event.sentinel,
+                **({"meaning": meaning} if (meaning := event_meaning(event)) else {}),
                 "evidence": event.evidence,
                 "mode": cfg.mode,
                 "operator_intent": operator_intent(self.resident),

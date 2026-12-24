@@ -420,10 +420,10 @@ def test_runtime_rearms_gap_only_for_goal_autonomy_in_act_mode(
     monkeypatch.setattr("samantha.chat.server.ChatServer.start", lambda self: None)
     monkeypatch.setattr("samantha.cli.runtime_dir", lambda: tmp_path / "run")
     for mode, autonomy, dwell, rearm in [
-        ("act", "goal", 600, {"gap": 600.0}),
-        ("act", "goal", 90, {"gap": 90.0}),
-        ("act", "off", 600, {}),
-        ("advise", "goal", 600, {}),
+        ("act", "goal", 600, {"gap": 600.0, "log-recurrence": 600.0}),
+        ("act", "goal", 90, {"gap": 90.0, "log-recurrence": 90.0}),
+        ("act", "off", 600, {"log-recurrence": 600.0}),
+        ("advise", "goal", 600, {"log-recurrence": 600.0}),
     ]:
         current = SimpleNamespace(
             config=Config(mode=mode, autonomy=autonomy, autonomy_dwell=dwell,
@@ -433,9 +433,11 @@ def test_runtime_rearms_gap_only_for_goal_autonomy_in_act_mode(
         )
         _start_runtime(current)
         assert current.sentinels.rearm == rearm
+        assert current.sentinels.recurrence_count == 5
+        assert current.sentinels.recurrence_window == 120
         # Miss lines and slack lines count only under goal autonomy in act mode.
-        assert (current.trigger is not None) == bool(rearm)
-        assert (current.slack is not None) == bool(rearm)
+        assert (current.trigger is not None) == ("gap" in rearm)
+        assert (current.slack is not None) == ("gap" in rearm)
 
 
 # --- miss lines (SAMANTHA_AUTONOMY_TRIGGER) --------------------------------------
